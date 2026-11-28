@@ -1,7 +1,7 @@
 // Phone Play mode: runs the show, never sets it up (spec 6). One-handed, dark, big targets.
 
 import '../style.css';
-import type { Group, LiveState, PhoneFader, PhonePad, Show } from '@pidmx/core';
+import { ANSWER_GROUPS, type Group, type LiveState, type PhoneFader, type PhonePad, type Show } from '@pidmx/core';
 import { EngineClient } from '../client.js';
 import { h, mount, toast } from '../ui.js';
 
@@ -15,10 +15,19 @@ client.on('toast', toast);
 client.on('status', render);
 client.on('show', render);
 client.on('live', updateLive);
+// "What is this light?" wizard: while it runs, the phone shows only its answer buttons and STOP (spec 4.4)
+let wizKey = '';
+client.on('wizard', () => {
+  const w = client.wizard;
+  const key = w ? `${w.phase}|${w.current}|${w.markers.length}` : '';
+  if (key !== wizKey) { wizKey = key; render(); return; }
+  const v = document.getElementById('wizVal'); if (v && w) v.textContent = String(w.value);
+});
 
 function render() {
   const show = client.show;
   if (client.needPin) return mount(root, pinScreen());
+  if (client.wizard && client.connected) return mount(root, wizardScreen());
   if (!show) return mount(root, h('div', { class: 'play' }, h('header', null, h('b', null, 'piDMX')), h('main', null, h('p', { class: 'muted' }, client.connected ? 'Loading...' : 'Connecting to piDMX...'))));
   const pages = show.phone.pages;
   if (page >= pages.length) page = 0;
@@ -129,6 +138,30 @@ function updateLive() {
   });
   const dot = document.getElementById('conn');
   if (dot) dot.className = 'dot ' + (client.connected ? 'ok' : 'bad');
+}
+
+function wizardScreen() {
+  const w = client.wizard!;
+  const btn = (label: string, op: () => void, cls = '') => h('button', { class: cls, style: 'min-height:56px;font-size:16px', onclick: op }, label);
+  let body: Node[] = [];
+  if (w.phase === 'channel') body = [
+    h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Value'), h('b', { id: 'wizVal', style: 'font:600 32px var(--mono);color:var(--accent)' }, String(w.value)), h('span', { class: 'grow' }), btn('Replay', () => client.fire({ op: 'wizard.replay' }))),
+    ...ANSWER_GROUPS.map(g => h('div', { class: 'col', style: 'gap:6px' }, h('h3', { style: 'margin:0' }, g.group),
+      h('div', { class: 'pads' }, g.answers.filter(a => a.a !== 'other').map(a => h('button', { class: 'pad', style: 'min-height:56px;font-size:15px', onclick: () => client.fire({ op: 'wizard.answer', answer: a.a }) }, a.label))))),
+  ];
+  else if (w.phase === 'ranges') body = [
+    h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Value'), h('b', { id: 'wizVal', style: 'font:600 32px var(--mono);color:var(--accent)' }, String(w.value))),
+    btn('Changed!', () => client.fire({ op: 'wizard.mark', label: '' }), 'primary'),
+    h('p', { class: 'muted' }, 'Name each change on the PC afterwards.'),
+    btn('Done with this channel', () => client.fire({ op: 'wizard.finishRanges' })),
+  ];
+  else if (w.phase === 'recover') body = [btn('Light is back', () => client.fire({ op: 'wizard.lightBack' }), 'primary')];
+  else if (w.phase === 'stopped') body = [btn('Carry on', () => client.fire({ op: 'wizard.resume' }), 'primary')];
+  else body = [h('p', { class: 'muted' }, 'Finish on the PC.')];
+  return h('div', { class: 'play' },
+    h('header', null, h('b', { style: 'color:var(--accent)' }, 'piDMX'), h('span', { class: 'muted grow' }, 'What is this light?')),
+    h('main', null, h('p', { style: 'font-size:18px;margin:0' }, w.prompt), ...body),
+    h('footer', { style: 'grid-template-columns:1fr' }, h('button', { class: 'stop', style: 'min-height:60px;font-size:18px', onclick: () => client.fire({ op: 'wizard.stop' }) }, 'STOP')));
 }
 
 function pinScreen() {
