@@ -72,6 +72,7 @@ export function startServer(engine: Engine, opts: { port: number; webDir: string
         await engine.apply({ op: 'show.replace', show });
         return json(res, { ok: true });
       }
+      if (url.pathname === '/api/library/license') { res.setHeader('Content-Type', 'text/plain; charset=utf-8'); return res.end(engine.library.licence()); }
       if (url.pathname === '/api/dmx') return json(res, Object.fromEntries([...engine.frames].map(([u, f]) => [u, Array.from(f)])));
       return serveStatic(opts.webDir, url.pathname, req, res);
     } catch (e) {

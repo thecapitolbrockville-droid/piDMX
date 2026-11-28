@@ -33,13 +33,16 @@ const dataDir = path.resolve(arg('data') ?? process.env.PIDMX_DATA ?? path.join(
 const webDir = path.resolve(arg('web') ?? process.env.PIDMX_WEB ?? path.join(here, '../../web/dist'));
 const outputOverride = parseOutput(arg('output') ?? process.env.PIDMX_OUTPUT);
 
-const engine = new Engine({ dataDir, outputOverride, workerUrl: new URL('./output-worker.js', import.meta.url) });
+const libraryDir = path.resolve(arg('library') ?? process.env.PIDMX_LIBRARY ?? path.join(here, '../library'));
+const engine = new Engine({ dataDir, outputOverride, libraryDir, workerUrl: new URL('./output-worker.js', import.meta.url) });
 engine.start();
 startServer(engine, { port, webDir });
 
 console.log(`piDMX engine ${VERSION}`);
 console.log(`  show:    ${engine.show.name} (${engine.show.fixtures.length} fixtures, ${engine.show.scenes.length} scenes)`);
 console.log(`  data:    ${dataDir}`);
+const lib = engine.library.info();
+console.log(`  library: ${lib.available ? `${lib.fixtures} fixtures from ${lib.manufacturers} makers (Open Fixture Library, ${lib.date})` : 'offline fixture library not found'}`);
 console.log(`  outputs: ${engine.show.universes.map(u => `U${u.id} ${u.outputs.map(o => o.type).join('+')}`).join(', ')}`);
 console.log(`  open:    http://localhost:${port}  (phone: http://${os.hostname()}.local:${port}/play)`);
 

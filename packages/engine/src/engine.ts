@@ -10,8 +10,9 @@ import {
 } from '@pidmx/core';
 import { Store } from './store.js';
 import { listSerialPorts } from './outputs/enttec.js';
+import { FixtureLibrary } from './library.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.2';
 const MAX_UNIVERSES = 16;
 
 export interface EngineOptions {
@@ -19,6 +20,8 @@ export interface EngineOptions {
   /** Overrides every universe's outputs at start (e.g. --output sim). */
   outputOverride?: Show['universes'][number]['outputs'];
   workerUrl: URL;
+  /** Folder with the offline Open Fixture Library. */
+  libraryDir: string;
 }
 
 export class Engine extends EventEmitter {
@@ -26,6 +29,7 @@ export class Engine extends EventEmitter {
   live: LiveState;
   mixer: Mixer;
   wizard: WizardSession | null = null;
+  library: FixtureLibrary;
   frames = new Map<number, Uint8Array>();
   outputs: OutputStatus[] = [];
   private store: Store;
@@ -44,6 +48,7 @@ export class Engine extends EventEmitter {
   constructor(private opts: EngineOptions) {
     super();
     this.store = new Store(opts.dataDir);
+    this.library = new FixtureLibrary(opts.libraryDir);
     const saved = this.store.read<Show>('show.json');
     let show: Show;
     try { show = saved ? normalizeShow(saved) : venueShow(); } catch { show = venueShow(); }
@@ -304,6 +309,13 @@ export class Engine extends EventEmitter {
       case 'ofl.fetch': {
         const key = String(cmd.key).trim().replace(/^https?:\/\/open-fixture-library\.org\//, '').replace(/\.json$/, '');
         if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(key)) throw new Error('Use the form manufacturer/fixture, e.g. chauvet-dj/slimpar-64');
+        // the offline copy first: works at the venue with no internet
+        const offline = this.library.has(key) ? this.library.profile(key) : null;
+        if (offline) {
+          this.show.profiles = [...this.show.profiles.filter(p => p.id !== offline.id), offline];
+          this.showChanged();
+          return offline;
+        }
         let json: unknown = null, why = '';
         for (const url of [oflUrl(key), oflRawUrl(key)]) {
           try { const res = await fetch(url, { signal: AbortSignal.timeout(10_000) }); if (res.ok) { json = await res.json(); break; } why = `answered ${res.status}`; }
@@ -315,6 +327,7 @@ export class Engine extends EventEmitter {
         this.showChanged();
         return profile;
       }
+      case 'library.search': return { info: this.library.info(), results: this.library.search(cmd.query ?? '') };
       default: throw new Error('Unknown command');
     }
     if (cmd.op.startsWith('wizard.')) this.emitWizard();

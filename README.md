@@ -60,14 +60,14 @@ Logs: `journalctl -u pidmx -f`. Show data lives in `/var/lib/pidmx` (with the la
 - **Setup (PC):** Program & scenes (pick lights or groups, colour and level, channel sliders with range names, record and update scenes), Patch (add lights, auto-address, 512-cell address map, overlap warnings with "Move to next free address", Find, printable patch sheet with Obey 70 buttons), Groups, Chases, Phone screen layout (pages, buttons, faders, live-colour groups, PIN), Fixtures, the "What is this light?" wizard, Outputs & DMX monitor (with raw channel test), and Show file (download, open, start over).
 - **Phone (Play):** big scene buttons, faders, live colour/level/strobe per group, Blackout, Flash All (hold), Clear Live, optional PIN, Add to Home Screen. No setup on the phone, except that while the "What is this light?" wizard runs, the phone shows its answer buttons and STOP so you can stand next to the light.
 - **3D:** the Stage Builder, ported in and driven live by the engine. Curt's measured venue loads into the show the first time and travels with the show file.
-- **Fixtures:** built-in generic RGB/RGBW/dimmer/36-LED mini flat par profiles; Open Fixture Library import (by key, downloaded on the engine, or from a JSON file); profile editor (channel order, types, ranges, modes) with OFL-style export; the wizard, which learns an unknown light channel by channel (with a STOP button and Space key, reset-channel locking, range mapping, and re-testing of "dead" channels once the light is open).
+- **Fixtures:** built-in generic RGB/RGBW/dimmer/36-LED mini flat par profiles; an offline copy of the whole Open Fixture Library (666 lights from 138 makers, searchable with no internet; MIT licence in `packages/engine/library/OFL-LICENSE.txt`), plus import by key online or from a JSON file; profile editor (channel order, types, ranges, modes) with OFL-style export; the wizard, which learns an unknown light channel by channel (with a STOP button and Space key, reset-channel locking, range mapping, and re-testing of "dead" channels once the light is open).
 
 ## Not done yet
 
 - 3D speed work: baked room lighting and instancing (the Stage Builder's quality tiers are in already).
 - Cue lists (GO/BACK), the effects engine, glTF venue import, moving-head pan/tilt in 3D.
 - Desktop installer (Electron) for the PC. For now, run it with Node.js as above.
-- A bundled offline copy of the Open Fixture Library (its licence needs checking first).
+- Updating the offline fixture library from inside the app (for now, drop a newer snapshot into packages/engine/library/).
 
 ## Developer notes
 

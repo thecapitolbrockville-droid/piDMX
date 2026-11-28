@@ -19,11 +19,12 @@ export function fixturesTab(): Node {
   const open = openId ? reg.get(openId) : undefined;
   return h('div', { class: 'split' },
     h('div', { class: 'col' },
+      libraryPanel(),
       h('div', { class: 'card col' },
-        h('h2', null, 'Fixture library'),
+        h('h2', null, 'My fixture profiles'),
         h('div', { class: 'row' }, h('input', { class: 'grow', placeholder: 'Search', value: filter, oninput: (e: Event) => { filter = (e.target as HTMLInputElement).value; refresh(); } })),
         h('div', { class: 'row' },
-          h('button', { class: 'primary', onclick: oflDialog }, 'Import from Open Fixture Library'),
+          h('button', { onclick: oflDialog }, 'Import online or from a file...'),
           h('button', { onclick: newProfile }, '+ New custom profile'),
           h('a', { href: '#wizard', onclick: () => setTimeout(refresh) }, h('button', null, 'What is this light? (wizard)')))),
       h('div', { class: 'card fixlist' }, h('table', null, h('tbody', null, all.map(p => h('tr', { class: p.id === openId ? 'sel' : '', style: 'cursor:pointer', onclick: () => { openId = p.id; refresh(); } },
@@ -41,6 +42,49 @@ function newProfile() {
   const p: FixtureProfile = { id: uid('custom-'), manufacturer: 'Generic', model: 'My light', source: 'custom', channels: { Dimmer: { name: 'Dimmer', type: 'intensity', default: 0 } }, modes: [{ name: '1ch', channels: ['Dimmer'] }], physical: { shape: 'par', beamAngle: 25 } };
   openId = p.id;
   saveProfile(p);
+}
+
+// ---------- offline Open Fixture Library search ----------
+
+interface LibHit { id: string; manufacturer: string; name: string; categories: string[]; modes: { name: string; channels: number }[] }
+interface LibInfo { available: boolean; fixtures: number; manufacturers: number; date?: string }
+const libInput = h('input', { class: 'grow', type: 'search', placeholder: 'Search by maker, model, type or channels, e.g. "chauvet par" or "7ch"' });
+const libResults = h('div', { class: 'col', style: 'max-height:46vh;overflow:auto;gap:0' });
+const libStatus = h('p', { class: 'muted', style: 'margin:0' }, 'Searching works offline: the whole library is stored on the engine.');
+let libT: number | undefined;
+let libSeq = 0;
+libInput.addEventListener('input', () => { clearTimeout(libT); libT = window.setTimeout(searchLibrary, 200); });
+
+const oflId = (key: string) => 'ofl-' + key.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+async function searchLibrary() {
+  const q = libInput.value.trim();
+  const seq = ++libSeq;
+  if (!q) { libResults.replaceChildren(); return; }
+  const r = await run(client.cmd<{ info: LibInfo; results: LibHit[] }>({ op: 'library.search', query: q }));
+  if (!r || seq !== libSeq) return;
+  if (!r.info.available) { libStatus.textContent = 'The offline library is not installed on this engine. Use "Import online or from a file".'; return; }
+  libStatus.textContent = `${r.results.length >= 60 ? 'First 60' : r.results.length} matches in ${r.info.fixtures} lights from ${r.info.manufacturers} makers (Open Fixture Library, ${r.info.date}).`;
+  const have = new Set(registry().all().map(p => p.id));
+  libResults.replaceChildren(...r.results.map(e => {
+    const imported = have.has(oflId(e.id));
+    return h('div', { class: 'row', style: 'padding:6px 0;border-bottom:1px solid var(--line)' },
+      h('div', { class: 'grow' }, h('div', null, e.manufacturer, ' ', h('b', null, e.name)),
+        h('div', { class: 'muted', style: 'font-size:12px' }, `${e.modes.map(m => `${m.channels}ch`).join(', ')} · ${e.categories.join(', ')}`)),
+      imported ? h('button', { onclick: () => { openId = oflId(e.id); refresh(); } }, 'Open')
+        : h('button', { class: 'primary', onclick: async () => {
+          const p = await run(client.cmd<FixtureProfile>({ op: 'ofl.fetch', key: e.id }));
+          if (p) { openId = p.id; refresh(); searchLibrary(); toast(`Added ${p.manufacturer} ${p.model}. Patch it from the Patch tab.`); }
+        } }, 'Add'));
+  }));
+}
+
+function libraryPanel() {
+  return h('div', { class: 'card col' },
+    h('h2', null, 'Find a light (Open Fixture Library)'),
+    h('div', { class: 'row' }, libInput), libStatus, libResults,
+    h('p', { class: 'muted', style: 'font-size:12px;margin:0' }, 'Fixture data from the Open Fixture Library, MIT licence (',
+      h('a', { href: '/api/library/license', target: '_blank' }, 'licence'), '). Not listed? Use the wizard to learn the light.'));
 }
 
 function oflDialog() {

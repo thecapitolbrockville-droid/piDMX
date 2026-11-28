@@ -48,7 +48,8 @@ export type Command =
   | { op: 'wizard.resume' }
   | { op: 'wizard.save'; model: string; manufacturer?: string; shape?: string }
   | { op: 'wizard.cancel' }
-  | { op: 'ofl.fetch'; key: string };
+  | { op: 'ofl.fetch'; key: string }
+  | { op: 'library.search'; query: string };
 
 export type ClientMessage =
   | { t: 'hello'; role: ClientRole; pin?: string; dmx?: boolean; fps?: number }
@@ -78,7 +79,7 @@ export type ServerMessage =
 
 export const SETUP_ONLY: ReadonlySet<Command['op']> = new Set([
   'programmer.set', 'programmer.clear', 'programmer.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset',
-  'output.restart', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch',
+  'output.restart', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch', 'library.search',
 ]);
 /** The phone may answer the wizard (spec 4.4, "answer from phone") but nothing else in setup. */
 export const WIZARD_PHONE_OPS: ReadonlySet<Command['op']> = new Set(['wizard.answer', 'wizard.mark', 'wizard.finishRanges', 'wizard.lightBack', 'wizard.replay', 'wizard.hold', 'wizard.stop', 'wizard.resume']);
