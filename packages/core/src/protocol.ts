@@ -7,7 +7,7 @@ import type { WizardAnswer, WizardState } from './wizard.js';
 
 export type ClientRole = 'setup' | 'play' | 'viz';
 
-export type ShowKey = 'name' | 'profiles' | 'universes' | 'fixtures' | 'groups' | 'scenes' | 'chases' | 'phone' | 'stage' | 'settings';
+export type ShowKey = 'name' | 'profiles' | 'universes' | 'fixtures' | 'groups' | 'scenes' | 'chases' | 'cueLists' | 'phone' | 'stage' | 'settings';
 
 export type Command =
   | { op: 'scene.toggle'; id: string }
@@ -18,6 +18,10 @@ export type Command =
   | { op: 'chase.toggle'; id: string }
   | { op: 'chase.tap'; id: string }
   | { op: 'chase.speed'; id: string; speed: number }
+  | { op: 'cue.go'; id: string }
+  | { op: 'cue.back'; id: string }
+  | { op: 'cue.goto'; id: string; index: number }
+  | { op: 'cue.release'; id: string }
   | { op: 'master'; value: number }
   | { op: 'group.level'; id: string; value: number }
   | { op: 'group.override'; id: string; value: LiveGroupOverride | null }

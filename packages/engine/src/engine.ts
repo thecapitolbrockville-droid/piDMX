@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import {
-  checkPatch, emptyLive, emptyShow, fromOfl, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
+  checkPatch, cueBack, cueGo, cueGoto, cueRelease, cueTick, emptyLive, emptyShow, fromOfl, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
   type Command, type EngineInfo, type LiveState, type OutputStatus, type Scene, type Show, type ShowKey,
 } from '@pidmx/core';
 import { Store } from './store.js';
@@ -123,6 +123,7 @@ export class Engine extends EventEmitter {
       this.mixer.rawOverrides.set(this.wizard.s.universe, m);
       if (this.wizard.s.phase === 'ranges' && this.wizard.sweepDone(now)) { this.wizard.finishRanges(now); this.emitWizard(); }
     }
+    if (cueTick(this.show, this.live, now)) this.liveChanged();   // auto-follow cues and finished releases
     const { frames, finished } = this.mixer.compute(this.live, now);
     if (finished.length) {
       this.live.scenes = this.live.scenes.filter(s => !finished.includes(s.id) || s.off === undefined);
@@ -145,6 +146,8 @@ export class Engine extends EventEmitter {
     // bring back the last look instantly: scenes that were on are fully on, fading-out ones are gone
     live.scenes = (live.scenes ?? []).filter(s => s.off === undefined && this.mixer.scene(s.id)?.mode !== 'flash').map(s => ({ ...s, on: now - 3600_000 }));
     live.chases = (live.chases ?? []).filter(c => this.show.chases.some(x => x.id === c.id)).map(c => ({ ...c, started: now }));
+    // cue lists come back on the cue they were on, with no fade; ones that were fading out are gone
+    live.cueLists = (live.cueLists ?? []).filter(c => !c.released && this.show.cueLists?.some(x => x.id === c.id)).map(c => ({ ...c, prev: -1, started: now - 3600_000 }));
     live.highlight = []; live.flashAll = false;
     return live;
   }
@@ -162,6 +165,7 @@ export class Engine extends EventEmitter {
     // drop live references to things that no longer exist
     this.live.scenes = this.live.scenes.filter(s => this.mixer.scene(s.id));
     this.live.chases = this.live.chases.filter(c => this.show.chases.some(x => x.id === c.id));
+    this.live.cueLists = (this.live.cueLists ?? []).filter(c => { const l = this.show.cueLists?.find(x => x.id === c.id); return !!l && c.index < l.cues.length; });
     const fixtureIds = new Set(this.show.fixtures.map(f => f.id));
     for (const id of Object.keys(this.live.programmer)) if (!fixtureIds.has(id)) delete this.live.programmer[id];
     if (outputsToo) this.configureOutputs();
@@ -220,7 +224,11 @@ export class Engine extends EventEmitter {
       case 'scene.on': { const sc = this.mixer.scene(cmd.id); if (sc) this.sceneOn(sc, now); break; }
       case 'scene.off': this.release(cmd.id, now); break;
       case 'scene.flash': { const sc = this.mixer.scene(cmd.id); if (!sc) break; if (cmd.down) this.sceneOn(sc, now); else this.release(cmd.id, now); break; }
-      case 'scenes.clear': for (const s of [...L.scenes]) this.release(s.id, now); L.chases = []; break;
+      case 'scenes.clear': for (const s of [...L.scenes]) this.release(s.id, now); L.chases = []; for (const c of [...(L.cueLists ?? [])]) cueRelease(this.show, L, c.id, now); break;
+      case 'cue.go': if (!cueGo(this.show, L, cmd.id, now)) throw new Error('No next cue'); break;
+      case 'cue.back': cueBack(this.show, L, cmd.id, now); break;
+      case 'cue.goto': if (!cueGoto(this.show, L, cmd.id, cmd.index, now)) throw new Error('No such cue'); break;
+      case 'cue.release': cueRelease(this.show, L, cmd.id, now); break;
       case 'chase.toggle': {
         if (L.chases.some(c => c.id === cmd.id)) L.chases = L.chases.filter(c => c.id !== cmd.id);
         else if (this.show.chases.some(c => c.id === cmd.id)) L.chases.push({ id: cmd.id, started: now, seq: ++L.seqCounter, speed: 1 });

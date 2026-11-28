@@ -104,9 +104,17 @@ export function venueShow(): Show {
     fixtures, groups, scenes,
     chases: [{ id: 'c-rainbow', name: 'Rainbow lanes', direction: 'forward', color: '#ffb347',
       steps: ['s-red', 's-party', 's-blue'].map(sceneId => ({ sceneId, hold: 2, fade: 1 })) }],
+    cueLists: [{ id: 'q-evening', name: 'Evening', color: '#ffb347', cues: [
+      { id: 'q1', name: 'Doors open', sceneId: 's-house', fade: 3 },
+      { id: 'q2', name: 'Game time', sceneId: 's-lanes-white', fade: 2, note: 'When everyone is at their lane' },
+      { id: 'q3', name: 'Party', sceneId: 's-party', fade: 1 },
+      { id: 'q4', name: 'Blue cool-down', sceneId: 's-blue', fade: 4 },
+      { id: 'q5', name: 'Closing', sceneId: 's-house', fade: 5, note: 'Last call' },
+      { id: 'q6', name: 'Lights out', fade: 10 },
+    ] }],
     phone: {
       pages: [
-        { name: 'Looks', pads: [...scenes.slice(0, 5).map(s => ({ sceneId: s.id })), { chaseId: 'c-rainbow' }],
+        { name: 'Looks', pads: [...scenes.slice(0, 5).map(s => ({ sceneId: s.id })), { chaseId: 'c-rainbow' }, { cueListId: 'q-evening' }],
           faders: [{ master: true }, { groupId: 'g-lane-lights' }, { groupId: 'g-seating' }, { groupId: 'g-reception' }, { groupId: 'g-wall' }] },
         { name: 'Bullseye', pads: lanes.map(n => ({ sceneId: `s-celebrate-${n}` })), faders: [{ master: true }] },
       ],
@@ -120,7 +128,7 @@ export function emptyShow(name = 'New show'): Show {
   return {
     format: 'pidmx-show', version: 1, name, profiles: [],
     universes: [{ id: 1, name: 'Universe 1', outputs: [{ type: 'sim' }], enabled: true }],
-    fixtures: [], groups: [], scenes: [], chases: [],
+    fixtures: [], groups: [], scenes: [], chases: [], cueLists: [],
     phone: { pages: [{ name: 'Page 1', pads: [], faders: [{ master: true }] }], liveGroups: [] },
     settings: { fps: 40, defaultFade: 2 },
   };

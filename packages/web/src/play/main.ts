@@ -1,7 +1,7 @@
 // Phone Play mode: runs the show, never sets it up (spec 6). One-handed, dark, big targets.
 
 import '../style.css';
-import { ANSWER_GROUPS, type Group, type LiveState, type PhoneFader, type PhonePad, type Show } from '@pidmx/core';
+import { ANSWER_GROUPS, cueStatus, type Group, type LiveState, type PhoneFader, type PhonePad, type Show } from '@pidmx/core';
 import { EngineClient } from '../client.js';
 import { h, mount, toast } from '../ui.js';
 
@@ -55,7 +55,35 @@ function render() {
   updateLive();
 }
 
+function cueEl(show: Show, id: string) {
+  const l = show.cueLists?.find(x => x.id === id);
+  if (!l) return null;
+  return h('div', { class: 'cuepad', 'data-cuelist': l.id, style: `--padc:${l.color ?? '#ffb347'}` },
+    h('div', { class: 'row' }, h('b', { class: 'grow' }, l.name), h('span', { class: 'muted', 'data-q': 'follow' })),
+    h('div', { class: 'muted', style: 'font-size:12px' }, 'Now'), h('div', { class: 'cue-now', 'data-q': 'now' }),
+    h('div', { class: 'cue-bar' }, h('i', { 'data-q': 'bar' })),
+    h('div', { class: 'muted', style: 'font-size:12px' }, 'Next'), h('div', { 'data-q': 'next' }),
+    h('div', { class: 'row' },
+      h('button', { onclick: () => client.fire({ op: 'cue.back', id: l.id }) }, 'BACK'),
+      h('button', { class: 'go grow', 'data-q': 'go', onclick: () => client.fire({ op: 'cue.go', id: l.id }) }, 'GO')));
+}
+
+function updateCues() {
+  const show = client.show; if (!show) return;
+  root.querySelectorAll<HTMLElement>('[data-cuelist]').forEach(box => {
+    const st = cueStatus(show, client.live, box.dataset.cuelist!, client.engineNow());
+    const set = (k: string, t: string) => { const el = box.querySelector<HTMLElement>(`[data-q=${k}]`); if (el && el.textContent !== t) el.textContent = t; };
+    set('now', st.current ? `${st.index + 1}. ${st.current.name}` : 'Not running');
+    set('next', st.next ? `${st.nextIndex + 1}. ${st.next.name}` : 'End of the list');
+    set('follow', st.followIn !== undefined ? `auto GO in ${Math.ceil(st.followIn)} s` : '');
+    const bar = box.querySelector<HTMLElement>('[data-q=bar]'); if (bar) bar.style.width = `${Math.round(st.progress * 100)}%`;
+    const go = box.querySelector<HTMLButtonElement>('[data-q=go]'); if (go) go.disabled = !st.next;
+  });
+}
+setInterval(updateCues, 250);
+
 function padEl(show: Show, p: PhonePad) {
+  if (p.cueListId) return cueEl(show, p.cueListId);
   if (p.chaseId) {
     const c = show.chases.find(x => x.id === p.chaseId);
     if (!c) return null;
@@ -136,6 +164,7 @@ function updateLive() {
     (track.firstChild as HTMLElement).style.height = v * 100 + '%';
     (track.previousSibling as HTMLElement).textContent = Math.round(v * 100) + '%';
   });
+  updateCues();
   const dot = document.getElementById('conn');
   if (dot) dot.className = 'dot ' + (client.connected ? 'ok' : 'bad');
 }

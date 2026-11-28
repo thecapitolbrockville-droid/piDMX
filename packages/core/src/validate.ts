@@ -27,6 +27,13 @@ export function normalizeShow(input: unknown): Show {
       fadeIn: Math.max(0, Number(s.fadeIn) || 0), fadeOut: Math.max(0, Number(s.fadeOut) || 0),
     })),
     chases: arr(o.chases).map((c: any) => ({ direction: 'forward', ...c, steps: arr(c.steps) })),
+    cueLists: arr(o.cueLists).filter((l: any) => l && typeof l.id === 'string').map((l: any) => ({
+      ...l, name: String(l.name ?? 'Cue list'),
+      cues: arr(l.cues).filter((c: any) => c && typeof c.id === 'string').map((c: any) => ({
+        ...c, name: String(c.name ?? ''), fade: Math.max(0, Number(c.fade) || 0),
+        follow: c.follow === undefined || c.follow === null || c.follow === '' ? undefined : Math.max(0, Number(c.follow) || 0),
+      })),
+    })),
     phone: o.phone && typeof o.phone === 'object' ? { pages: arr((o.phone as any).pages, base.phone.pages), liveGroups: arr((o.phone as any).liveGroups), pin: (o.phone as any).pin || undefined } : base.phone,
     stage: o.stage,
     settings: { ...base.settings, ...(o.settings ?? {}) },
