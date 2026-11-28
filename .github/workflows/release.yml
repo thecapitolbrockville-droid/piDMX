@@ -9,6 +9,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # on pull requests: test and build the bundle and Windows installer (no Pi image, nothing published)
+  pull_request:
   workflow_dispatch:
     inputs:
       pi_image:
