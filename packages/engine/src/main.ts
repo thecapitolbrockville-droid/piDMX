@@ -1,6 +1,6 @@
 // piDMX engine entry point.
-//   node dist/engine.js [--port 8080] [--data ./data] [--output sim|enttec[:PORT]|artnet:HOST[:PORTADDR]|sacn[:UNIVERSE]]
-// Environment: PIDMX_PORT, PIDMX_DATA, PIDMX_OUTPUT, PIDMX_UPDATE_FEED (same meanings).
+//   node dist/engine.js [--port 8080] [--data ./data] [--plan] [--output sim|enttec[:PORT]|artnet:HOST[:PORTADDR]|sacn[:UNIVERSE]]
+// Environment: PIDMX_PORT, PIDMX_DATA, PIDMX_OUTPUT, PIDMX_PLAN=1, PIDMX_UPDATE_FEED (same meanings).
 // PIDMX_ROOT is set by the launcher (deploy/launcher.mjs) when piDMX runs as an installed app that updates itself.
 
 import path from 'node:path';
@@ -36,7 +36,8 @@ const outputOverride = parseOutput(arg('output') ?? process.env.PIDMX_OUTPUT);
 
 const libraryDir = path.resolve(arg('library') ?? process.env.PIDMX_LIBRARY ?? path.join(here, '../library'));
 const updateFeed = arg('update-feed') ?? process.env.PIDMX_UPDATE_FEED;
-const engine = new Engine({ dataDir, outputOverride, libraryDir, updateFeed, workerUrl: new URL('./output-worker.js', import.meta.url) });
+const planning = args.includes('--plan') || process.env.PIDMX_PLAN === '1' ? true : undefined;
+const engine = new Engine({ dataDir, outputOverride, libraryDir, updateFeed, planning, workerUrl: new URL('./output-worker.js', import.meta.url) });
 engine.start();
 startServer(engine, { port, webDir });
 
@@ -45,6 +46,7 @@ console.log(`  show:    ${engine.show.name} (${engine.show.fixtures.length} fixt
 console.log(`  data:    ${dataDir}`);
 const lib = engine.library.info();
 console.log(`  library: ${lib.available ? `${lib.fixtures} fixtures from ${lib.manufacturers} makers (Open Fixture Library, ${lib.date})` : 'offline fixture library not found'}`);
+if (engine.planning) console.log('  PLANNING MODE: no lights are driven; program the show in the 3D view, then take the show file to the venue');
 console.log(`  outputs: ${engine.show.universes.map(u => `U${u.id} ${u.outputs.map(o => o.type).join('+')}`).join(', ')}`);
 console.log(`  updates: ${engine.updater.status.managed ? 'managed by the launcher, from ' + engine.updater.status.feed : 'check only (started from source)'}`);
 console.log(`  open:    http://localhost:${port}  (phone: http://${os.hostname()}.local:${port}/play)`);

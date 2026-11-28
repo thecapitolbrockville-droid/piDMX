@@ -115,13 +115,20 @@ function render() {
   const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = live; cb.onchange = () => setLive(cb.checked);
   lbl.append(cb, document.createTextNode('Live from engine'));
   const mk = (t: string, fn: () => void, title: string) => { const b = document.createElement('button'); b.className = 'btn'; b.textContent = t; b.title = title; b.onclick = fn; return b; };
-  bar.append(dot, lbl,
+  const plan = document.createElement('span');
+  plan.hidden = !client.info?.planning;
+  plan.textContent = 'PLANNING: no lights connected';
+  plan.title = 'Planning mode is on (Setup > Show file): the show plays here in 3D only. Download the show file and open it at the venue.';
+  plan.style.cssText = 'font:600 11px var(--mono);color:var(--accent);border:1px solid var(--accent);border-radius:3px;padding:2px 6px';
+  bar.append(dot, plan, lbl,
     mk('Load from show', loadFromShow, 'Open the 3D layout stored in the show on the engine'),
     mk('Save to show', saveToShow, 'Store this 3D layout in the show, so it travels with the show file'),
     mk('Setup', () => window.open('./index.html', 'pidmxsetup'), 'Open the setup screen'));
 }
 
 client.on('status', render);
+let wasPlanning = false;
+client.on('info', () => { if (!!client.info?.planning !== wasPlanning) { wasPlanning = !!client.info?.planning; render(); } });
 let modelKey = '';
 client.on('show', (s: Show) => {
   reg = new ProfileRegistry(s.profiles);

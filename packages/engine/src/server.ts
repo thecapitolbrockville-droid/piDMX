@@ -36,6 +36,7 @@ export function startServer(engine: Engine, opts: { port: number; webDir: string
     if (liveT) return;
     liveT = setTimeout(() => { liveT = null; broadcast({ t: 'live', live: engine.live, now: Date.now() }); }, 33);
   });
+  engine.on('info-changed', async () => { const info = await engine.info(); broadcast({ t: 'info', info }, c => c.role === 'setup'); });
   engine.on('wizard', w => broadcast({ t: 'wizard', wizard: w }));
   engine.on('updateStatus', async () => { const info = await engine.info(); broadcast({ t: 'info', info }, c => c.role === 'setup'); });
   setInterval(async () => { const info = await engine.info(); broadcast({ t: 'info', info }, c => c.role === 'setup'); }, 2000);
@@ -65,7 +66,7 @@ export function startServer(engine: Engine, opts: { port: number; webDir: string
       if (url.pathname === '/api/ports') return json(res, (await engine.info(true)).serialPorts);
       if (url.pathname === '/api/show' && req.method === 'GET') {
         res.setHeader('Content-Disposition', `attachment; filename="${engine.show.name.replace(/[^\w -]/g, '')}.pidmx.json"`);
-        return json(res, engine.show);
+        return json(res, engine.exportShow());
       }
       if (url.pathname === '/api/show' && req.method === 'POST') {
         const body = await readBody(req, 20 * 1024 * 1024);

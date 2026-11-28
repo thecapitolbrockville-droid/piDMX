@@ -216,6 +216,8 @@ export interface Show {
   /** The 3D stage layout (.pidmx-stage.json content). */
   stage?: unknown;
   settings: ShowSettings;
+  /** Stamped when the show file is downloaded: when, where from, and whether it was planned with no lights connected. */
+  exportInfo?: { at: string; host?: string; engineVersion?: string; offline?: boolean };
 }
 
 /** Runtime state that is NOT the show itself: what is on right now. Saved so a reboot brings back the last look. */
