@@ -58,6 +58,12 @@ export type Command =
   | { op: 'wizard.resume' }
   | { op: 'wizard.save'; model: string; manufacturer?: string; shape?: string }
   | { op: 'wizard.cancel' }
+  | { op: 'update.check' }
+  | { op: 'update.download' }
+  | { op: 'update.install'; when: 'now' | 'idle' }
+  | { op: 'update.cancel' }
+  | { op: 'update.rollback' }
+  | { op: 'update.settings'; feed?: string; autoCheck?: boolean; autoInstall?: boolean }
   | { op: 'ofl.fetch'; key: string }
   | { op: 'library.search'; query: string };
 
@@ -66,8 +72,29 @@ export type ClientMessage =
   | { t: 'cmd'; id?: number; cmd: Command }
   | { t: 'ping'; ts: number };
 
+/** What the updater is doing (shown on the Updates screen). */
+export interface UpdateStatus {
+  /** false when piDMX was started from source (npm start), so it can check but not install */
+  managed: boolean;
+  feed: string;
+  autoCheck: boolean;
+  /** Install by itself once the lights have been idle for a while */
+  autoInstall: boolean;
+  state: 'idle' | 'checking' | 'downloading' | 'ready' | 'waiting-idle' | 'installing' | 'error';
+  lastCheck?: number;
+  latest?: { version: string; date?: string; notes?: string };
+  /** 0-1 while downloading */
+  progress?: number;
+  message?: string;
+  /** the version this one replaced, if an update can be undone */
+  previous?: string;
+  /** set right after an update was rolled back because the new version failed to start */
+  rolledBack?: string;
+}
+
 export interface EngineInfo {
   version: string;
+  update?: UpdateStatus;
   host: string;
   uptime: number;
   fps: number;
@@ -89,7 +116,7 @@ export type ServerMessage =
 
 export const SETUP_ONLY: ReadonlySet<Command['op']> = new Set([
   'programmer.set', 'programmer.clear', 'programmer.record', 'console.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset',
-  'output.restart', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch', 'library.search',
+  'output.restart', 'update.check', 'update.download', 'update.install', 'update.cancel', 'update.rollback', 'update.settings', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch', 'library.search',
 ]);
 /** The phone may answer the wizard (spec 4.4, "answer from phone") but nothing else in setup. */
 export const WIZARD_PHONE_OPS: ReadonlySet<Command['op']> = new Set(['wizard.answer', 'wizard.mark', 'wizard.finishRanges', 'wizard.lightBack', 'wizard.replay', 'wizard.hold', 'wizard.stop', 'wizard.resume']);

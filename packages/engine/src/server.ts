@@ -37,6 +37,7 @@ export function startServer(engine: Engine, opts: { port: number; webDir: string
     liveT = setTimeout(() => { liveT = null; broadcast({ t: 'live', live: engine.live, now: Date.now() }); }, 33);
   });
   engine.on('wizard', w => broadcast({ t: 'wizard', wizard: w }));
+  engine.on('updateStatus', async () => { const info = await engine.info(); broadcast({ t: 'info', info }, c => c.role === 'setup'); });
   setInterval(async () => { const info = await engine.info(); broadcast({ t: 'info', info }, c => c.role === 'setup'); }, 2000);
   // wizard needs the live value readout
   setInterval(() => { if (engine.wizard) broadcast({ t: 'wizard', wizard: engine.wizardView() }); }, 250);

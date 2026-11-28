@@ -6,6 +6,7 @@ import { fixturesTab } from './fixtures.js';
 import { chasesTab, groupsTab, phoneTab } from './groups.js';
 import { cueKey, cuesTab, updateCuesLive } from './cues.js';
 import { consoleTab, updateConsoleLive } from './console.js';
+import { updateAvailable, updatesTab } from './updates.js';
 import { outputsTab, showTab, updateMonitor, updateStatus } from './outputs.js';
 import { patchTab } from './patch.js';
 import { programTab, updateProgramLive } from './program.js';
@@ -24,6 +25,7 @@ const TABS: { id: string; label: string; render: () => Node }[] = [
   { id: 'wizard', label: 'What is this light?', render: wizardTab },
   { id: 'outputs', label: 'Outputs & monitor', render: outputsTab },
   { id: 'show', label: 'Show file', render: showTab },
+  { id: 'updates', label: 'Updates', render: updatesTab },
 ];
 
 const root = document.getElementById('app')!;
@@ -51,6 +53,7 @@ function topbar() {
     h('span', { class: 'brand' }, h('b', null, 'pi'), 'DMX', h('span', { class: 'muted', style: 'font-weight:400;margin-left:8px' }, client.show?.name ?? '')),
     h('span', { class: 'grow' }),
     h('span', { class: 'row muted' }, h('span', { class: 'dot ' + (client.connected ? 'ok' : 'bad') }), client.connected ? 'Engine connected' : 'Reconnecting... (lights keep their last look)'),
+    updateAvailable() ? h('button', { class: 'primary', title: 'A newer piDMX is available', onclick: () => { location.hash = 'updates'; } }, `Update ${updateAvailable()}`) : null,
     h('a', { href: './stage.html', target: 'pidmx3d' }, h('button', null, 'Open 3D view')),
     h('a', { href: './play.html', target: 'pidmxplay' }, h('button', null, 'Phone view')),
     h('button', { id: 'topBo', class: live?.blackout ? 'stop' : '', onclick: () => client.fire({ op: 'blackout', on: !client.live?.blackout }) }, 'Blackout'));
@@ -68,7 +71,13 @@ setRerender(render);
 client.on('show', render);
 client.on('status', render);
 client.on('live', onLive);
-client.on('info', () => { if (pageEl && tabId() === 'outputs') updateStatus(pageEl); });
+let updKey = '';
+client.on('info', () => {
+  if (pageEl && tabId() === 'outputs') updateStatus(pageEl);
+  // redraw when the update state changes (the Updates tab, and the "Update available" button in the top bar)
+  const u = client.info?.update, k = JSON.stringify([client.info?.version, u?.state, u?.latest?.version, u?.message, u?.autoCheck, u?.autoInstall, u?.previous, Math.round((u?.progress ?? 0) * 20)]);
+  if (k !== updKey) { updKey = k; if (!document.querySelector('.modal')) render(); }
+});
 client.on('dmx', () => { if (pageEl && tabId() === 'outputs') updateMonitor(pageEl); });
 client.on('wizard', () => { if (pageEl && tabId() === 'wizard') updateWizard(pageEl); });
 window.addEventListener('hashchange', render);
