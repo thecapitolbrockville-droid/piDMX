@@ -55,7 +55,7 @@ export function chasesTab(): Node {
   return h('div', { class: 'col' },
     h('div', { class: 'row' }, h('h2', { class: 'grow' }, `Chases (${s.chases.length})`),
       h('button', { class: 'primary', onclick: () => setShow('chases', [...s.chases, { id: uid('c-'), name: `Chase ${s.chases.length + 1}`, direction: 'forward', steps: [], color: '#ffb347' }]) }, '+ New chase')),
-    h('p', { class: 'muted' }, 'A chase plays scenes one after another in a loop. Set a BPM to step on the beat, or use Tap on the phone.'),
+    h('p', { class: 'muted' }, 'A chase plays scenes one after another in a loop. Set a BPM for a fixed speed, or set Steps to "every beat" (or every 4 beats) to follow the music when music sync is on.'),
     s.chases.map(c => chaseCard(c, !!live?.chases.some(x => x.id === c.id))));
 }
 
@@ -68,7 +68,11 @@ function chaseCard(c: Chase, running: boolean) {
       h('input', { value: c.name, onchange: (e: Event) => save({ name: (e.target as HTMLInputElement).value }) }),
       h('input', { type: 'color', value: c.color ?? '#ffb347', onchange: (e: Event) => save({ color: (e.target as HTMLInputElement).value }) }),
       h('select', { onchange: (e: Event) => save({ direction: (e.target as HTMLSelectElement).value as Chase['direction'] }) }, ['forward', 'reverse', 'bounce', 'random'].map(d => h('option', { value: d, selected: c.direction === d }, d))),
-      h('label', { class: 'row' }, 'BPM', h('input', { type: 'number', min: 0, max: 300, style: 'width:70px', value: c.bpm ?? '', placeholder: 'off', onchange: (e: Event) => save({ bpm: Number((e.target as HTMLInputElement).value) || undefined }) })),
+      h('label', { class: 'row', title: 'On the beat: steps follow music sync (Music sync tab)' }, 'Steps',
+        h('select', { onchange: (e: Event) => { const v = (e.target as HTMLSelectElement).value; save(v === 'time' ? { sync: 'time' } : { sync: 'beat', beatsPerStep: Number(v) }); } },
+          h('option', { value: 'time', selected: c.sync !== 'beat' }, 'on time'),
+          [1, 2, 4, 8, 16].map(n => h('option', { value: n, selected: c.sync === 'beat' && (c.beatsPerStep ?? 1) === n }, n === 1 ? 'every beat' : `every ${n} beats`)))),
+      h('label', { class: 'row', title: c.sync === 'beat' ? 'Used when music sync is off' : '' }, 'BPM', h('input', { type: 'number', min: 0, max: 300, style: 'width:70px', value: c.bpm ?? '', placeholder: 'off', onchange: (e: Event) => save({ bpm: Number((e.target as HTMLInputElement).value) || undefined }) })),
       h('span', { class: 'grow' }),
       h('button', { class: running ? 'on' : '', onclick: () => client.fire({ op: 'chase.toggle', id: c.id }) }, running ? 'Stop' : 'Run'),
       h('button', { onclick: () => client.fire({ op: 'chase.tap', id: c.id }) }, 'Tap'),
@@ -118,6 +122,9 @@ export function phoneTab(): Node {
     h('div', { class: 'col' },
       h('div', { class: 'card col' }, h('h3', null, 'Live colour on the phone: which groups'),
         h('div', { class: 'row' }, s.groups.map(g => { const on = layout.liveGroups.includes(g.id); return h('span', { class: 'chip' + (on ? ' on' : ''), onclick: () => save({ ...layout, liveGroups: on ? layout.liveGroups.filter(x => x !== g.id) : [...layout.liveGroups, g.id] }) }, g.name); }))),
+      h('div', { class: 'card col' }, h('h3', null, 'Built-in phone pages'),
+        h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: layout.showModes !== false, onchange: (e: Event) => save({ ...layout, showModes: (e.target as HTMLInputElement).checked }) }), 'Modes (Open, Party, Closed... and the schedule)'),
+        h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: layout.showMusic !== false, onchange: (e: Event) => save({ ...layout, showMusic: (e.target as HTMLInputElement).checked }) }), 'Music (beat, tap tempo, chases on the beat)')),
       h('div', { class: 'card col' }, h('h3', null, 'Phone PIN'),
         h('p', { class: 'muted' }, 'Optional. With a PIN, guests on the Wi-Fi cannot fire scenes.'),
         h('div', { class: 'row' }, h('input', { type: 'text', inputmode: 'numeric', placeholder: 'No PIN', id: 'pinIn' }),

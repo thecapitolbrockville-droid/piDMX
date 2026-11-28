@@ -34,7 +34,7 @@ const webDir = path.resolve(arg('web') ?? process.env.PIDMX_WEB ?? path.join(her
 const outputOverride = parseOutput(arg('output') ?? process.env.PIDMX_OUTPUT);
 
 const libraryDir = path.resolve(arg('library') ?? process.env.PIDMX_LIBRARY ?? path.join(here, '../library'));
-const engine = new Engine({ dataDir, outputOverride, libraryDir, workerUrl: new URL('./output-worker.js', import.meta.url) });
+const engine = new Engine({ dataDir, outputOverride, libraryDir, workerUrl: new URL('./output-worker.js', import.meta.url), audioWorkerUrl: new URL('./audio-worker.js', import.meta.url) });
 engine.start();
 startServer(engine, { port, webDir });
 

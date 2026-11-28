@@ -1,6 +1,7 @@
 // Light validation of shows coming from files or clients, so a bad file can never crash the engine.
 
-import { emptyShow } from './venue.js';
+import { defaultMusic, defaultSchedule, emptyShow } from './venue.js';
+import { parseTime, validTimeZone } from './schedule.js';
 import type { Show } from './types.js';
 
 const arr = <T>(v: unknown, fallback: T[] = []): T[] => (Array.isArray(v) ? (v as T[]) : fallback);
@@ -24,12 +25,55 @@ export function normalizeShow(input: unknown): Show {
         .map((v: any) => ({ ...v, value: Math.max(0, Math.min(255, Math.round(Number(v.value) || 0))) })),
       fadeIn: Math.max(0, Number(s.fadeIn) || 0), fadeOut: Math.max(0, Number(s.fadeOut) || 0),
     })),
-    chases: arr(o.chases).map((c: any) => ({ direction: 'forward', ...c, steps: arr(c.steps) })),
-    phone: o.phone && typeof o.phone === 'object' ? { pages: arr((o.phone as any).pages, base.phone.pages), liveGroups: arr((o.phone as any).liveGroups), pin: (o.phone as any).pin || undefined } : base.phone,
+    chases: arr(o.chases).map((c: any) => ({ direction: 'forward', ...c, steps: arr(c.steps),
+      ...(c.sync === 'beat' ? { sync: 'beat', beatsPerStep: Math.max(1, Math.min(32, Math.round(Number(c.beatsPerStep) || 1))) } : { sync: undefined, beatsPerStep: undefined }) })),
+    phone: o.phone && typeof o.phone === 'object' ? { ...(o.phone as any), pages: arr((o.phone as any).pages, base.phone.pages), liveGroups: arr((o.phone as any).liveGroups), pin: (o.phone as any).pin || undefined } : base.phone,
     stage: o.stage,
     settings: { ...base.settings, ...(o.settings ?? {}) },
+    modes: arr<any>((o as any).modes).filter(m => m && typeof m.id === 'string').map(m => ({
+      id: m.id, name: String(m.name ?? 'Mode'), color: m.color, scenes: arr<string>(m.scenes).filter(x => typeof x === 'string'), chases: arr<string>(m.chases).filter(x => typeof x === 'string'),
+      clearOthers: m.clearOthers !== false, master: m.master === undefined || m.master === null ? undefined : clamp(Number(m.master) || 0, 0, 1),
+      music: m.music === 'on' || m.music === 'off' ? m.music : 'leave', blackout: !!m.blackout,
+    })),
+    schedule: normalizeSchedule((o as any).schedule),
+    music: normalizeMusic((o as any).music),
   };
   show.settings.fps = Math.max(10, Math.min(44, Number(show.settings.fps) || 40));
   if (!show.universes.length) show.universes = base.universes;
   return show;
+}
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+function normalizeSchedule(v: any) {
+  const base = defaultSchedule();
+  if (!v || typeof v !== 'object') return base;
+  return {
+    enabled: !!v.enabled,
+    timezone: typeof v.timezone === 'string' && validTimeZone(v.timezone) ? v.timezone : base.timezone,
+    events: arr<any>(v.events).filter(e => e && typeof e.id === 'string' && typeof e.modeId === 'string').map(e => ({
+      id: e.id, modeId: e.modeId, enabled: e.enabled !== false,
+      days: [...new Set(arr<number>(e.days).map(Number).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort(),
+      time: parseTime(String(e.time ?? '')) >= 0 ? String(e.time).trim().padStart(5, '0') : '12:00',
+    })),
+    skipDates: arr<string>(v.skipDates).filter(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)),
+  };
+}
+
+function normalizeMusic(v: any) {
+  const base = defaultMusic();
+  if (!v || typeof v !== 'object') return base;
+  const num = (x: unknown, d: number, a: number, b: number) => (Number.isFinite(Number(x)) && x !== null && x !== '' ? clamp(Number(x), a, b) : d);
+  const minBpm = num(v.minBpm, base.minBpm, 40, 200), maxBpm = num(v.maxBpm, base.maxBpm, 60, 300);
+  return {
+    // device names only: never a command line (it is passed as one argument, with no shell)
+    device: typeof v.device === 'string' && /^[\w:,.()\- ]{1,120}$/.test(v.device) ? v.device : base.device,
+    sensitivity: num(v.sensitivity, base.sensitivity, 0, 1),
+    minBpm: Math.min(minBpm, maxBpm - 20), maxBpm,
+    whenSilent: v.whenSilent === 'freewheel' ? 'freewheel' as const : 'hold' as const,
+    offset: num(v.offset, 0, -300, 300),
+    pulseGroups: arr<string>(v.pulseGroups).filter(x => typeof x === 'string'),
+    pulseDepth: num(v.pulseDepth, base.pulseDepth, 0, 1),
+    pulseDecay: num(v.pulseDecay, base.pulseDecay, 30, 2000),
+  };
 }

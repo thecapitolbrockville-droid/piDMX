@@ -1,7 +1,7 @@
 {
   "name": "@pidmx/engine", "version": "0.1.0", "private": true, "type": "module",
   "scripts": {
-    "build": "esbuild src/main.ts src/output-worker.ts --bundle --platform=node --format=esm --target=node20 --outdir=dist --external:serialport --external:ws --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" && node -e \"require('fs').renameSync('dist/main.js','dist/engine.js')\"",
+    "build": "esbuild src/main.ts src/output-worker.ts src/audio-worker.ts --bundle --platform=node --format=esm --target=node20 --outdir=dist --external:serialport --external:ws --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\" && node -e \"require('fs').renameSync('dist/main.js','dist/engine.js')\"",
     "start": "node dist/engine.js"
   },
   "dependencies": { "@pidmx/core": "*", "serialport": "^12.0.0", "ws": "^8.18.0" }

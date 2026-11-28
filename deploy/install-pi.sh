@@ -21,11 +21,11 @@ if ! command -v node >/dev/null || [[ "$(node -p 'process.versions.node.split(".
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
   apt-get install -y nodejs
 fi
-apt-get install -y avahi-daemon rsync
+apt-get install -y avahi-daemon rsync alsa-utils   # alsa-utils: arecord, for music sync from a USB mic or line-in
 
 echo "== piDMX user and files"
 id pidmx >/dev/null 2>&1 || useradd --system --home /var/lib/pidmx --shell /usr/sbin/nologin pidmx
-usermod -aG dialout pidmx
+usermod -aG dialout,audio pidmx
 mkdir -p /opt/pidmx /var/lib/pidmx
 rsync -a --delete --exclude node_modules --exclude .git "$SRC/" /opt/pidmx/
 cd /opt/pidmx
