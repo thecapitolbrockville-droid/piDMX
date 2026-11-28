@@ -9,7 +9,7 @@ import { pulseFactor } from './beat.js';
 import { colorToChannelValues, isColor } from './color.js';
 import { ProfileRegistry } from './profiles.js';
 import { diffusionChannel, diffusionToDmx } from './diffusion.js';
-import type { ActiveScene, ChannelDef, ChannelType, LiveState, MusicLive, PatchedFixture, RunningChase, Scene, Show } from './types.js';
+import type { ActiveScene, ChannelDef, ChannelType, LiveState, MusicLive, PatchedFixture, RunningChase, RunningCueList, Scene, Show } from './types.js';
 
 export interface FixtureLayout {
   fixture: PatchedFixture;
@@ -32,7 +32,7 @@ export function emptyMusicLive(): MusicLive {
 }
 
 export function emptyLive(): LiveState {
-  return { scenes: [], chases: [], master: 1, groupLevels: {}, blackout: false, flashAll: false, groupOverrides: {}, programmer: {}, highlight: [], seqCounter: 0, music: emptyMusicLive(), scheduleHold: false };
+  return { scenes: [], chases: [], cueLists: [], master: 1, groupLevels: {}, blackout: false, flashAll: false, groupOverrides: {}, programmer: {}, highlight: [], seqCounter: 0, music: emptyMusicLive(), scheduleHold: false };
 }
 
 export function sceneLevel(s: ActiveScene, scene: Scene | undefined, now: number): number {
@@ -43,6 +43,14 @@ export function sceneLevel(s: ActiveScene, scene: Scene | undefined, now: number
   const from = s.offFrom ?? up;
   if (fadeOut <= 0) return 0;
   return Math.max(0, from * (1 - (now - s.off) / fadeOut));
+}
+
+/** Values part-way from look a to look b (p = 0..1). Channels only in a fade out, channels only in b fade in. */
+function crossfade(a: Map<string, number>, b: Map<string, number>, p: number): Map<string, LayerValue> {
+  const values = new Map<string, LayerValue>();
+  for (const [k, v] of b) { const pv = a.get(k); values.set(k, pv === undefined ? { v, l: p } : { v: pv + (v - pv) * p, l: 1 }); }
+  for (const [k, v] of a) if (!b.has(k)) values.set(k, { v, l: 1 - p });
+  return values;
 }
 
 export class Mixer {
@@ -92,6 +100,40 @@ export class Mixer {
   }
 
   layout(id: string) { return this.byId.get(id); }
+
+  /** The control board's level and colour for one light: its own fader, or a group fader it is in, whichever is higher. Flash = full. */
+  consoleFor(live: LiveState, L: FixtureLayout): { level: number; color: string } | null {
+    const con = live.console;
+    if (!con) return null;
+    const flash = con.flash ?? [];
+    let level = 0, color: string | undefined;
+    const take = (f: { level: number; color?: string } | undefined, flashKey: string) => {
+      const lv = flash.includes(flashKey) ? 1 : f?.level ?? 0;
+      if (lv > level) { level = lv; color = f?.color; }
+    };
+    take(con.fixtures?.[L.fixture.id], 'f:' + L.fixture.id);
+    for (const g of L.groups) take(con.groups?.[g], 'g:' + g);
+    return level > 0 ? { level, color: color ?? '#ffffff' } : null;
+  }
+
+  /** Is this light shown while something is soloed? */
+  private inSolo(live: LiveState, L: FixtureLayout): boolean {
+    const solo = live.console?.solo;
+    if (!solo) return true;
+    return solo === 'f:' + L.fixture.id || L.groups.some(g => solo === 'g:' + g);
+  }
+
+  /** Channel values for the control board's look on a light (for "Save board as scene"). */
+  consoleValues(live: LiveState, L: FixtureLayout): Record<string, number> | null {
+    const c = this.consoleFor(live, L);
+    if (!c) return null;
+    const vals = colorToChannelValues(c.color, L.channels.map(x => ({ name: x.name, type: x.def.type })));
+    for (const ch of L.channels) {
+      if (ch.def.type === 'intensity') vals[ch.name] = Math.round(c.level * 255);
+      else if (!L.hasDimmer && ch.name in vals) vals[ch.name] = Math.round(vals[ch.name] * c.level);
+    }
+    return vals;
+  }
   scene(id: string) { return this.scenes.get(id); }
 
   private chaseLayer(rc: RunningChase, now: number, beatSync: boolean): Layer | null {
@@ -134,10 +176,16 @@ export class Mixer {
     const p = fade > 0 ? Math.min(1, t / fade) : 1;
     const a = this.sceneMaps.get(chase.steps[prev].sceneId) ?? new Map();
     const b = this.sceneMaps.get(chase.steps[cur].sceneId) ?? new Map();
-    const values = new Map<string, LayerValue>();
-    for (const [k, v] of b) { const pv = a.get(k); values.set(k, pv === undefined ? { v, l: p } : { v: pv + (v - pv) * p, l: 1 }); }
-    for (const [k, v] of a) if (!b.has(k)) values.set(k, { v, l: 1 - p });
-    return { seq: rc.seq, level: 1, values };
+    return { seq: rc.seq, level: 1, values: crossfade(a, b, p) };
+  }
+
+  /** A running cue list: crossfade from the previous cue's look to the current one (or to nothing on release). */
+  private cueLayer(rc: RunningCueList, now: number): Layer | null {
+    const list = this.show.cueLists?.find(l => l.id === rc.id);
+    if (!list) return null;
+    const look = (i: number) => { const id = i >= 0 ? list.cues[i]?.sceneId : undefined; return (id && this.sceneMaps.get(id)) || new Map<string, number>(); };
+    const p = rc.fade > 0 ? Math.min(1, Math.max(0, (now - rc.started) / (rc.fade * 1000))) : 1;
+    return { seq: rc.seq, level: 1, values: crossfade(look(rc.prev), rc.released ? new Map() : look(rc.index), p) };
   }
 
   /** Compute all universes. Returns the frames and the ids of scenes whose fade-out has finished. */
@@ -158,6 +206,7 @@ export class Mixer {
     }
     const beatSync = !!live.music?.on;
     for (const c of live.chases) { const l = this.chaseLayer(c, now, beatSync); if (l) layers.push(l); }
+    for (const c of live.cueLists ?? []) { const l = this.cueLayer(c, now); if (l) layers.push(l); }
     layers.sort((a, b) => a.seq - b.seq);
 
     const highlight = new Set(live.highlight);
@@ -182,6 +231,10 @@ export class Mixer {
       const pf = pulse !== 1 && (pulseAll || L.groups.some(g => pulseGroups.has(g))) ? pulse : 1;
       const factor = live.master * groupFactor * gate * pf;
       const prog = live.programmer[id];
+      // control board: brings the light up on top of scenes (intensity: highest wins; colour: the board's while its fader is up)
+      const con = this.consoleFor(live, L);
+      const conVals = con ? this.consoleValues(live, L) : null;
+      const soloOut = !this.inSolo(live, L);
       for (const c of L.channels) {
         const t = c.def.type;
         let v = c.def.default ?? 0;
@@ -197,7 +250,9 @@ export class Mixer {
             if (t === 'intensity') v = ovInt * 255;
             else if (!L.hasDimmer && isColor(t)) v = v * ovInt;   // virtual dimmer
           }
+          if (conVals && c.name in conVals) v = t === 'intensity' ? Math.max(v, conVals[c.name]) : conVals[c.name];
           if (t === 'intensity' || (!L.hasDimmer && isColor(t))) v *= factor;
+          if (soloOut && (t === 'intensity' || (!L.hasDimmer && isColor(t)))) v = 0;
           if (prog && c.name in prog) v = prog[c.name];
           if (highlight.has(id) || live.flashAll) {
             if (t === 'intensity' || t === 'red' || t === 'green' || t === 'blue' || t === 'white') v = c.def.highlight ?? 255;

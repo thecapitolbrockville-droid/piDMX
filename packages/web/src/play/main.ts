@@ -1,10 +1,11 @@
 // Phone Play mode: runs the show, never sets it up (spec 6). One-handed, dark, big targets.
 
 import '../style.css';
-import { ANSWER_GROUPS, DAY_NAMES, formatTime, localParts, nextOccurrence, type Group, type LiveState, type PhoneFader, type PhonePad, type Show } from '@pidmx/core';
+import { ANSWER_GROUPS, cueStatus, DAY_NAMES, formatTime, localParts, nextOccurrence, type Group, type LiveState, type PhoneFader, type PhonePad, type Show } from '@pidmx/core';
 import { runBeatLights } from '../beat.js';
 import { EngineClient } from '../client.js';
 import { h, mount, toast } from '../ui.js';
+import { masterStrip, strip, updateBoard } from '../board.js';
 
 const client = new EngineClient('play');
 const root = document.getElementById('app')!;
@@ -33,12 +34,12 @@ function render() {
   if (client.wizard && client.connected) return mount(root, wizardScreen());
   if (!show) return mount(root, h('div', { class: 'play' }, h('header', null, h('b', null, 'piDMX')), h('main', null, h('p', { class: 'muted' }, client.connected ? 'Loading...' : 'Connecting to piDMX...'))));
   const pages = show.phone.pages;
-  if (page >= pages.length) page = 0;
+  if (page > pages.length) page = 0;
   const hasModes = show.phone.showModes !== false && show.modes.length > 0;
   const hasMusic = show.phone.showMusic !== false;
   if ((special === 'modes' && !hasModes) || (special === 'music' && !hasMusic)) special = null;
-  const pg = special ? undefined : pages[page];
-  const tabs = pages.length > 1 || hasModes || hasMusic;
+  const board = !special && page === pages.length;   // the Board tab comes after the user's pages
+  const pg = special || board ? undefined : pages[page];
   mount(root, h('div', { class: 'play' },
     h('header', null,
       h('b', { style: 'color:var(--accent)' }, 'piDMX'), h('span', { class: 'muted grow' }, show.name),
@@ -47,14 +48,14 @@ function render() {
       h('span', { id: 'conn', class: 'dot ' + (client.connected ? 'ok' : 'bad'), title: client.connected ? 'Connected' : 'Offline' })),
     h('main', null,
       client.connected ? null : h('div', { class: 'offline' }, 'Reconnecting... the lights keep their last look.'),
-      tabs ? h('div', { class: 'pages' }, pages.map((p, i) => h('button', { class: !special && i === page ? 'on' : '', onclick: () => { page = i; special = null; render(); } }, p.name)),
+      h('div', { class: 'pages' }, pages.map((p, i) => h('button', { class: !special && i === page ? 'on' : '', onclick: () => { page = i; special = null; render(); } }, p.name)),
         hasModes ? h('button', { class: special === 'modes' ? 'on' : '', onclick: () => { special = 'modes'; render(); } }, 'Modes') : null,
-        hasMusic ? h('button', { class: special === 'music' ? 'on' : '', onclick: () => { special = 'music'; render(); } }, 'Music') : null) : null,
-      special === 'modes' ? modesPage(show) : special === 'music' ? musicPage(show) : [
+        hasMusic ? h('button', { class: special === 'music' ? 'on' : '', onclick: () => { special = 'music'; render(); } }, 'Music') : null,
+        h('button', { class: board ? 'on' : '', onclick: () => { page = pages.length; special = null; render(); } }, 'Board')),
+      special === 'modes' ? modesPage(show) : special === 'music' ? musicPage(show) : board ? boardPage(show) : [
         h('div', { class: 'pads' }, pg?.pads.map(p => padEl(show, p))),
         pg?.faders.length ? h('div', { class: 'faders' }, pg.faders.map(f => faderEl(show, f))) : null,
-        liveControl(show),
-      ],
+        liveControl(show)],
       h('button', { onclick: () => client.fire({ op: 'scenes.clear' }) }, 'All scenes off'),
     ),
     h('footer', null,
@@ -68,7 +69,43 @@ function render() {
   updateLive();
 }
 
+/** Board: the control board's group faders and flash buttons, simplified for one hand. */
+function boardPage(show: Show) {
+  return h('div', { class: 'col' },
+    h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Each fader brings that group up on top of the scenes. Hold Flash for full.'),
+    h('div', { class: 'strips' }, masterStrip(client), show.groups.map(g => strip(client, show, 'group', g.id, { compact: true }))),
+    h('button', { onclick: () => client.fire({ op: 'console.clear' }) }, 'Release board'));
+}
+
+function cueEl(show: Show, id: string) {
+  const l = show.cueLists?.find(x => x.id === id);
+  if (!l) return null;
+  return h('div', { class: 'cuepad', 'data-cuelist': l.id, style: `--padc:${l.color ?? '#ffb347'}` },
+    h('div', { class: 'row' }, h('b', { class: 'grow' }, l.name), h('span', { class: 'muted', 'data-q': 'follow' })),
+    h('div', { class: 'muted', style: 'font-size:12px' }, 'Now'), h('div', { class: 'cue-now', 'data-q': 'now' }),
+    h('div', { class: 'cue-bar' }, h('i', { 'data-q': 'bar' })),
+    h('div', { class: 'muted', style: 'font-size:12px' }, 'Next'), h('div', { 'data-q': 'next' }),
+    h('div', { class: 'row' },
+      h('button', { onclick: () => client.fire({ op: 'cue.back', id: l.id }) }, 'BACK'),
+      h('button', { class: 'go grow', 'data-q': 'go', onclick: () => client.fire({ op: 'cue.go', id: l.id }) }, 'GO')));
+}
+
+function updateCues() {
+  const show = client.show; if (!show) return;
+  root.querySelectorAll<HTMLElement>('[data-cuelist]').forEach(box => {
+    const st = cueStatus(show, client.live, box.dataset.cuelist!, client.engineNow());
+    const set = (k: string, t: string) => { const el = box.querySelector<HTMLElement>(`[data-q=${k}]`); if (el && el.textContent !== t) el.textContent = t; };
+    set('now', st.current ? `${st.index + 1}. ${st.current.name}` : 'Not running');
+    set('next', st.next ? `${st.nextIndex + 1}. ${st.next.name}` : 'End of the list');
+    set('follow', st.followIn !== undefined ? `auto GO in ${Math.ceil(st.followIn)} s` : '');
+    const bar = box.querySelector<HTMLElement>('[data-q=bar]'); if (bar) bar.style.width = `${Math.round(st.progress * 100)}%`;
+    const go = box.querySelector<HTMLButtonElement>('[data-q=go]'); if (go) go.disabled = !st.next;
+  });
+}
+setInterval(updateCues, 250);
+
 function padEl(show: Show, p: PhonePad) {
+  if (p.cueListId) return cueEl(show, p.cueListId);
   if (p.chaseId) {
     const c = show.chases.find(x => x.id === p.chaseId);
     if (!c) return null;
@@ -158,6 +195,8 @@ function updateLive() {
   const mon = document.getElementById('mOn'); if (mon) { mon.classList.toggle('on', mu.on); mon.textContent = mu.on ? 'Music sync ON' : 'Music sync OFF'; }
   const mp = document.getElementById('mPulse'); if (mp) { mp.classList.toggle('on', mu.pulse); mp.textContent = mu.pulse ? 'Pulse ON' : 'Pulse'; }
   const mst = document.getElementById('mStatus'); if (mst) mst.textContent = musicStatus();
+  updateCues();
+  updateBoard(root, client.show, live);
   const dot = document.getElementById('conn');
   if (dot) dot.className = 'dot ' + (client.connected ? 'ok' : 'bad');
 }

@@ -146,9 +146,35 @@ export interface Chase {
   beatsPerStep?: number;
 }
 
+/** One step of a cue list: a look (scene) and how to get there. */
+export interface Cue {
+  id: string;
+  name: string;
+  /** The look for this cue. Empty = everything from this cue list fades out. */
+  sceneId?: string;
+  /** seconds to crossfade from the previous cue into this one */
+  fade: number;
+  /** If set, piDMX presses GO by itself this many seconds after this cue's fade ends. Unset = wait for GO. */
+  follow?: number;
+  /** A reminder for the operator, e.g. "when the last group is seated". */
+  note?: string;
+}
+
+/** A planned sequence of looks run with GO / BACK, like a theatre lighting desk. */
+export interface CueList {
+  id: string;
+  name: string;
+  cues: Cue[];
+  /** After the last cue, GO goes back to the first. */
+  loop?: boolean;
+  color?: string;
+}
+
 export interface PhonePad {
   sceneId?: string;
   chaseId?: string;
+  /** A GO button for this cue list (with BACK and the next cue's name). */
+  cueListId?: string;
 }
 
 export interface PhoneFader {
@@ -251,6 +277,8 @@ export interface Show {
   groups: Group[];
   scenes: Scene[];
   chases: Chase[];
+  /** Cue lists (GO / BACK). Optional so older show files and code keep working. */
+  cueLists?: CueList[];
   phone: PhoneLayout;
   /** The 3D stage layout (.pidmx-stage.json content). */
   stage?: unknown;
@@ -317,6 +345,39 @@ export interface ModeLive {
   by: 'schedule' | 'manual' | 'startup';
 }
 
+export interface RunningCueList {
+  id: string;
+  /** cue now on (or fading in) */
+  index: number;
+  /** cue fading out, -1 = none */
+  prev: number;
+  /** ms epoch when the current fade began */
+  started: number;
+  /** seconds of the current fade */
+  fade: number;
+  seq: number;
+  /** Release: fading out from `prev` to nothing; the list stops when that ends. */
+  released?: boolean;
+}
+
+/** One fader on the control board (Console). */
+export interface ConsoleFader {
+  /** 0-1 */
+  level: number;
+  /** #rrggbb the light shows while its fader is up (default white) */
+  color?: string;
+}
+
+/** The control board: faders that bring lights up on top of scenes, like the channel faders on an Obey 70. */
+export interface ConsoleState {
+  fixtures: Record<string, ConsoleFader>;
+  groups: Record<string, ConsoleFader>;
+  /** Flash buttons being held: "f:<fixtureId>" or "g:<groupId>". */
+  flash: string[];
+  /** Solo: only this light or group shows ("f:<id>" / "g:<id>"). */
+  solo?: string;
+}
+
 export interface LiveGroupOverride {
   /** 0-1 or undefined to leave intensity alone */
   intensity?: number;
@@ -329,10 +390,14 @@ export interface LiveGroupOverride {
 export interface LiveState {
   scenes: ActiveScene[];
   chases: RunningChase[];
+  /** Cue lists that are running. Optional so older live.json files keep working. */
+  cueLists?: RunningCueList[];
   master: number;              // 0-1
   groupLevels: Record<string, number>;   // 0-1, default 1
   blackout: boolean;
   flashAll: boolean;
+  /** Control board faders, flash and solo. Optional so older live.json files keep working. */
+  console?: ConsoleState;
   /** Phone live control per group, on top of running scenes. */
   groupOverrides: Record<string, LiveGroupOverride>;
   /** Setup programmer: fixtureId -> channel name -> value. Overrides everything except blackout. */

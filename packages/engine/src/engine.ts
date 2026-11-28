@@ -5,15 +5,18 @@ import { EventEmitter } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import {
-  checkPatch, emptyLive, emptyMusicLive, emptyShow, eventsAt, fromOfl, lastOccurrence, localParts, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
+  checkPatch, cueBack, cueGo, cueGoto, cueRelease, cueTick, emptyLive, emptyMusicLive, emptyShow, eventsAt, fromOfl, lastOccurrence, localParts, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
   type Command, type EngineInfo, type LiveState, type ModeLive, type OutputStatus, type Scene, type Show, type ShowKey,
 } from '@pidmx/core';
 import { listAudioInputs, Music } from './music.js';
 import { Store } from './store.js';
 import { listSerialPorts } from './outputs/enttec.js';
 import { FixtureLibrary } from './library.js';
+import { Updater } from './updater.js';
 
-export const VERSION = '0.2.0';
+declare const __PIDMX_VERSION__: string;
+/** Set at build time from the root package.json (packages/engine/build.mjs). */
+export const VERSION = typeof __PIDMX_VERSION__ !== 'undefined' ? __PIDMX_VERSION__ : '0.0.0-dev';
 const MAX_UNIVERSES = 16;
 
 export interface EngineOptions {
@@ -25,6 +28,8 @@ export interface EngineOptions {
   audioWorkerUrl?: URL | null;
   /** Folder with the offline Open Fixture Library. */
   libraryDir: string;
+  /** Where to look for new versions (latest.json). */
+  updateFeed?: string;
 }
 
 export class Engine extends EventEmitter {
@@ -33,6 +38,7 @@ export class Engine extends EventEmitter {
   mixer: Mixer;
   wizard: WizardSession | null = null;
   library: FixtureLibrary;
+  updater: Updater;
   frames = new Map<number, Uint8Array>();
   outputs: OutputStatus[] = [];
   private store: Store;
@@ -55,6 +61,9 @@ export class Engine extends EventEmitter {
     super();
     this.store = new Store(opts.dataDir);
     this.library = new FixtureLibrary(opts.libraryDir);
+    this.updater = new Updater(VERSION, opts.dataDir, {
+      isIdle: () => this.isIdle(), flush: () => this.flushSaves(), changed: () => this.emit('updateStatus'), log: m => console.log('[update] ' + m),
+    }, opts.updateFeed);
     const saved = this.store.read<Show>('show.json');
     let show: Show;
     try { show = saved ? normalizeShow(saved) : venueShow(); } catch { show = venueShow(); }
@@ -78,6 +87,7 @@ export class Engine extends EventEmitter {
     // the schedule is checked once a second, outside the DMX loop
     this.scheduleTick();
     this.schedT = setInterval(() => this.scheduleTick(), 1000);
+    this.updater.start();
     const period = 1000 / this.show.settings.fps;
     let next = Date.now() + period;
     let last = Date.now();
@@ -98,6 +108,7 @@ export class Engine extends EventEmitter {
     if (this.timer) clearTimeout(this.timer);
     if (this.schedT) clearInterval(this.schedT);
     await this.music.stop();
+    this.updater.stop();
     this.flushSaves();
     if (this.worker) {
       const w = this.worker; this.worker = null;
@@ -142,6 +153,7 @@ export class Engine extends EventEmitter {
     }
     const beats = this.music.tick(now);
     if (beats.length) this.onBeats(beats);
+    if (cueTick(this.show, this.live, now)) this.liveChanged();   // auto-follow cues and finished releases
     const { frames, finished } = this.mixer.compute(this.live, now);
     if (finished.length) {
       this.live.scenes = this.live.scenes.filter(s => !finished.includes(s.id) || s.off === undefined);
@@ -164,12 +176,15 @@ export class Engine extends EventEmitter {
     // bring back the last look instantly: scenes that were on are fully on, fading-out ones are gone
     live.scenes = (live.scenes ?? []).filter(s => s.off === undefined && this.mixer.scene(s.id)?.mode !== 'flash').map(s => ({ ...s, on: now - 3600_000 }));
     live.chases = (live.chases ?? []).filter(c => this.show.chases.some(x => x.id === c.id)).map(c => ({ ...c, started: now }));
+    // cue lists come back on the cue they were on, with no fade; ones that were fading out are gone
+    live.cueLists = (live.cueLists ?? []).filter(c => !c.released && this.show.cueLists?.some(x => x.id === c.id)).map(c => ({ ...c, prev: -1, started: now - 3600_000 }));
     live.highlight = []; live.flashAll = false;
     // music: keep the choices (on, source, pulse, a tapped tempo), not the moment-to-moment readings
     const m = { ...emptyMusicLive(), ...(saved?.music ?? {}) };
     live.music = { ...emptyMusicLive(), on: !!m.on, source: m.source === 'mic' || m.source === 'browser' ? m.source : 'tap', pulse: !!m.pulse, bpm: m.source === 'tap' ? Number(m.bpm) || 0 : 0 };
     live.scheduleHold = !!live.scheduleHold;
     if (live.mode && !this.show.modes.some(x => x.id === live.mode!.id)) live.mode = undefined;
+    if (live.console) live.console = { ...live.console, flash: [] };   // a held flash button is never "held" after a restart
     return live;
   }
 
@@ -186,8 +201,10 @@ export class Engine extends EventEmitter {
     // drop live references to things that no longer exist
     this.live.scenes = this.live.scenes.filter(s => this.mixer.scene(s.id));
     this.live.chases = this.live.chases.filter(c => this.show.chases.some(x => x.id === c.id));
+    this.live.cueLists = (this.live.cueLists ?? []).filter(c => { const l = this.show.cueLists?.find(x => x.id === c.id); return !!l && c.index < l.cues.length; });
     const fixtureIds = new Set(this.show.fixtures.map(f => f.id));
     for (const id of Object.keys(this.live.programmer)) if (!fixtureIds.has(id)) delete this.live.programmer[id];
+    if (this.live.console) for (const id of Object.keys(this.live.console.fixtures)) if (!fixtureIds.has(id)) delete this.live.console.fixtures[id];
     if (outputsToo) this.configureOutputs();
     this.music?.configure();
     this.emit('show', this.show);
@@ -206,7 +223,7 @@ export class Engine extends EventEmitter {
 
   async info(withPorts = false): Promise<EngineInfo> {
     return {
-      version: VERSION, host: os.hostname(), uptime: Math.round((Date.now() - this.started) / 1000), fps: this.measuredFps,
+      version: VERSION, update: this.updater.status, host: os.hostname(), uptime: Math.round((Date.now() - this.started) / 1000), fps: this.measuredFps,
       outputs: this.outputs, dataDir: this.opts.dataDir, serialPorts: withPorts ? await listSerialPorts() : undefined,
       now: Date.now(), systemTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     };
@@ -308,6 +325,15 @@ export class Engine extends EventEmitter {
     this.applyMode(o.event.modeId, force ? 'schedule' : 'startup', now);
   }
 
+  /** Nothing is lit by piDMX right now (or Blackout is on): a safe moment to install an update. */
+  isIdle(): boolean {
+    const L = this.live;
+    if (L.blackout) return true;
+    const board = L.console && (Object.values(L.console.fixtures).some(f => f.level > 0) || Object.values(L.console.groups).some(g => g.level > 0) || L.console.flash.length > 0);
+    return !this.wizard && !L.scenes.length && !L.chases.length && !(L.cueLists ?? []).some(c => !c.released) && !board
+      && !Object.keys(L.programmer).length && !L.flashAll && !L.highlight.length && !Object.keys(L.groupOverrides).length;
+  }
+
   isOn(id: string) { return this.live.scenes.some(s => s.id === id && s.off === undefined); }
 
   async apply(cmd: Command): Promise<unknown> {
@@ -318,7 +344,11 @@ export class Engine extends EventEmitter {
       case 'scene.on': { const sc = this.mixer.scene(cmd.id); if (sc) this.sceneOn(sc, now); break; }
       case 'scene.off': this.release(cmd.id, now); break;
       case 'scene.flash': { const sc = this.mixer.scene(cmd.id); if (!sc) break; if (cmd.down) this.sceneOn(sc, now); else this.release(cmd.id, now); break; }
-      case 'scenes.clear': for (const s of [...L.scenes]) this.release(s.id, now); L.chases = []; break;
+      case 'scenes.clear': for (const s of [...L.scenes]) this.release(s.id, now); L.chases = []; for (const c of [...(L.cueLists ?? [])]) cueRelease(this.show, L, c.id, now); break;
+      case 'cue.go': if (!cueGo(this.show, L, cmd.id, now)) throw new Error('No next cue'); break;
+      case 'cue.back': cueBack(this.show, L, cmd.id, now); break;
+      case 'cue.goto': if (!cueGoto(this.show, L, cmd.id, cmd.index, now)) throw new Error('No such cue'); break;
+      case 'cue.release': cueRelease(this.show, L, cmd.id, now); break;
       case 'chase.toggle': {
         if (L.chases.some(c => c.id === cmd.id)) L.chases = L.chases.filter(c => c.id !== cmd.id);
         else this.startChase(cmd.id, now);
@@ -331,6 +361,28 @@ export class Engine extends EventEmitter {
         break;
       }
       case 'chase.speed': { const rc = L.chases.find(c => c.id === cmd.id); if (rc) rc.speed = Math.max(0.25, Math.min(4, cmd.speed)); break; }
+      case 'console.level': case 'console.color': case 'console.flash': case 'console.solo': case 'console.clear': {
+        const con = (L.console ??= { fixtures: {}, groups: {}, flash: [] });
+        const exists = cmd.op === 'console.clear' || (cmd.op === 'console.solo' && !cmd.id) ||
+          (cmd.kind === 'group' ? this.show.groups.some(g => g.id === cmd.id) : this.show.fixtures.some(f => f.id === cmd.id));
+        if (!exists) throw new Error('No such light or group');
+        const key = cmd.op !== 'console.clear' && cmd.id ? (cmd.kind === 'group' ? 'g:' : 'f:') + cmd.id : '';
+        const map = cmd.op !== 'console.clear' && cmd.kind === 'group' ? con.groups : con.fixtures;
+        if (cmd.op === 'console.level') map[cmd.id] = { ...map[cmd.id], level: clamp01(cmd.value) };
+        else if (cmd.op === 'console.color') { if (!/^#[0-9a-f]{6}$/i.test(cmd.color)) throw new Error('Bad colour'); map[cmd.id] = { level: map[cmd.id]?.level ?? 0, color: cmd.color }; }
+        else if (cmd.op === 'console.flash') con.flash = cmd.down ? [...new Set([...con.flash, key])] : con.flash.filter(k => k !== key);
+        else if (cmd.op === 'console.solo') con.solo = key && con.solo !== key ? key : undefined;
+        else L.console = { fixtures: {}, groups: {}, flash: [] };
+        break;
+      }
+      case 'console.record': {
+        const values = this.mixer.layouts.flatMap(lay => Object.entries(this.mixer.consoleValues(L, lay) ?? {}).map(([channel, value]) => ({ fixtureId: lay.fixture.id, channel, value })));
+        if (!values.length) throw new Error('Nothing is up on the board: raise a fader first.');
+        const scene: Scene = { id: 's-' + Math.random().toString(36).slice(2, 9), name: cmd.name || 'Board look', values, fadeIn: this.show.settings.defaultFade, fadeOut: this.show.settings.defaultFade, mode: 'exclusive', bank: 'look', color: cmd.color ?? '#ffb347' };
+        this.show.scenes.push(scene);
+        this.showChanged();
+        return scene;
+      }
       case 'master': L.master = clamp01(cmd.value); break;
       case 'group.level': L.groupLevels[cmd.id] = clamp01(cmd.value); break;
       case 'group.override': if (cmd.value) L.groupOverrides[cmd.id] = { ...L.groupOverrides[cmd.id], ...cmd.value }; else delete L.groupOverrides[cmd.id]; break;
@@ -431,6 +483,12 @@ export class Engine extends EventEmitter {
         return profile;
       }
       case 'wizard.cancel': this.endWizard(); break;
+      case 'update.check': return this.updater.check();
+      case 'update.download': await this.updater.download(); return this.updater.status;
+      case 'update.install': await this.updater.install(cmd.when === 'idle' ? 'idle' : 'now'); return this.updater.status;
+      case 'update.cancel': this.updater.cancel(); return this.updater.status;
+      case 'update.rollback': this.updater.rollback(); return this.updater.status;
+      case 'update.settings': this.updater.settings(cmd); return this.updater.status;
       case 'ofl.fetch': {
         const key = String(cmd.key).trim().replace(/^https?:\/\/open-fixture-library\.org\//, '').replace(/\.json$/, '');
         if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(key)) throw new Error('Use the form manufacturer/fixture, e.g. chauvet-dj/slimpar-64');

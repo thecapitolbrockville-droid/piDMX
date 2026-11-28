@@ -107,9 +107,17 @@ export function venueShow(): Show {
       // steps on the music beat (one step per bar of 4 beats)
       { id: 'c-beat', name: 'Party to the beat', direction: 'forward', color: '#ff00c8', sync: 'beat', beatsPerStep: 4,
         steps: ['s-party', 's-blue', 's-red', 's-party'].map(sceneId => ({ sceneId, hold: 2, fade: 0.15 })) }],
+    cueLists: [{ id: 'q-evening', name: 'Evening', color: '#ffb347', cues: [
+      { id: 'q1', name: 'Doors open', sceneId: 's-house', fade: 3 },
+      { id: 'q2', name: 'Game time', sceneId: 's-lanes-white', fade: 2, note: 'When everyone is at their lane' },
+      { id: 'q3', name: 'Party', sceneId: 's-party', fade: 1 },
+      { id: 'q4', name: 'Blue cool-down', sceneId: 's-blue', fade: 4 },
+      { id: 'q5', name: 'Closing', sceneId: 's-house', fade: 5, note: 'Last call' },
+      { id: 'q6', name: 'Lights out', fade: 10 },
+    ] }],
     phone: {
       pages: [
-        { name: 'Looks', pads: [...scenes.slice(0, 5).map(s => ({ sceneId: s.id })), { chaseId: 'c-rainbow' }, { chaseId: 'c-beat' }],
+        { name: 'Looks', pads: [...scenes.slice(0, 5).map(s => ({ sceneId: s.id })), { chaseId: 'c-rainbow' }, { chaseId: 'c-beat' }, { cueListId: 'q-evening' }],
           faders: [{ master: true }, { groupId: 'g-lane-lights' }, { groupId: 'g-seating' }, { groupId: 'g-reception' }, { groupId: 'g-wall' }] },
         { name: 'Bullseye', pads: lanes.map(n => ({ sceneId: `s-celebrate-${n}` })), faders: [{ master: true }] },
       ],
@@ -144,7 +152,7 @@ export function emptyShow(name = 'New show'): Show {
     modes: [], schedule: defaultSchedule(), music: defaultMusic(),
     format: 'pidmx-show', version: 1, name, profiles: [],
     universes: [{ id: 1, name: 'Universe 1', outputs: [{ type: 'sim' }], enabled: true }],
-    fixtures: [], groups: [], scenes: [], chases: [],
+    fixtures: [], groups: [], scenes: [], chases: [], cueLists: [],
     phone: { pages: [{ name: 'Page 1', pads: [], faders: [{ master: true }] }], liveGroups: [] },
     settings: { fps: 40, defaultFade: 2 },
   };

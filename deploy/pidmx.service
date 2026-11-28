@@ -1,5 +1,6 @@
-# piDMX engine as a system service on the Raspberry Pi.
+# piDMX as a system service on the Raspberry Pi.
 # Starts on boot, restarts within a second if it ever stops, and brings back the last look.
+# It runs the launcher, which starts the installed version and handles updates and roll-back.
 [Unit]
 Description=piDMX lighting engine
 After=network-online.target
@@ -15,7 +16,7 @@ WorkingDirectory=/opt/pidmx
 Environment=NODE_ENV=production
 Environment=PIDMX_PORT=80
 Environment=PIDMX_DATA=/var/lib/pidmx
-ExecStart=/usr/bin/node /opt/pidmx/packages/engine/dist/engine.js
+ExecStart=/usr/bin/node /opt/pidmx/launcher.mjs --port 80
 Restart=always
 RestartSec=1
 # port 80 so phones can just open http://pidmx.local
@@ -27,8 +28,10 @@ NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=true
 PrivateTmp=true
+# updates are unpacked next to the running version
+ReadWritePaths=/opt/pidmx
 KillSignal=SIGTERM
-TimeoutStopSec=5
+TimeoutStopSec=8
 
 [Install]
 WantedBy=multi-user.target
