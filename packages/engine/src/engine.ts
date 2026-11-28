@@ -11,8 +11,11 @@ import {
 import { Store } from './store.js';
 import { listSerialPorts } from './outputs/enttec.js';
 import { FixtureLibrary } from './library.js';
+import { Updater } from './updater.js';
 
-export const VERSION = '0.2.0';
+declare const __PIDMX_VERSION__: string;
+/** Set at build time from the root package.json (packages/engine/build.mjs). */
+export const VERSION = typeof __PIDMX_VERSION__ !== 'undefined' ? __PIDMX_VERSION__ : '0.0.0-dev';
 const MAX_UNIVERSES = 16;
 
 export interface EngineOptions {
@@ -22,6 +25,8 @@ export interface EngineOptions {
   workerUrl: URL;
   /** Folder with the offline Open Fixture Library. */
   libraryDir: string;
+  /** Where to look for new versions (latest.json). */
+  updateFeed?: string;
 }
 
 export class Engine extends EventEmitter {
@@ -30,6 +35,7 @@ export class Engine extends EventEmitter {
   mixer: Mixer;
   wizard: WizardSession | null = null;
   library: FixtureLibrary;
+  updater: Updater;
   frames = new Map<number, Uint8Array>();
   outputs: OutputStatus[] = [];
   private store: Store;
@@ -49,6 +55,9 @@ export class Engine extends EventEmitter {
     super();
     this.store = new Store(opts.dataDir);
     this.library = new FixtureLibrary(opts.libraryDir);
+    this.updater = new Updater(VERSION, opts.dataDir, {
+      isIdle: () => this.isIdle(), flush: () => this.flushSaves(), changed: () => this.emit('updateStatus'), log: m => console.log('[update] ' + m),
+    }, opts.updateFeed);
     const saved = this.store.read<Show>('show.json');
     let show: Show;
     try { show = saved ? normalizeShow(saved) : venueShow(); } catch { show = venueShow(); }
@@ -63,6 +72,7 @@ export class Engine extends EventEmitter {
 
   start() {
     this.startWorker();
+    this.updater.start();
     const period = 1000 / this.show.settings.fps;
     let next = Date.now() + period;
     let last = Date.now();
@@ -81,6 +91,7 @@ export class Engine extends EventEmitter {
 
   async stop() {
     if (this.timer) clearTimeout(this.timer);
+    this.updater.stop();
     this.flushSaves();
     if (this.worker) {
       const w = this.worker; this.worker = null;
@@ -187,7 +198,7 @@ export class Engine extends EventEmitter {
 
   async info(withPorts = false): Promise<EngineInfo> {
     return {
-      version: VERSION, host: os.hostname(), uptime: Math.round((Date.now() - this.started) / 1000), fps: this.measuredFps,
+      version: VERSION, update: this.updater.status, host: os.hostname(), uptime: Math.round((Date.now() - this.started) / 1000), fps: this.measuredFps,
       outputs: this.outputs, dataDir: this.opts.dataDir, serialPorts: withPorts ? await listSerialPorts() : undefined,
     };
   }
@@ -214,6 +225,15 @@ export class Engine extends EventEmitter {
     s.offFrom = sceneLevel(s, sc, now);
     s.off = now;
     if (sc?.mode === 'flash' || !sc?.fadeOut) this.live.scenes = this.live.scenes.filter(x => x !== s);
+  }
+
+  /** Nothing is lit by piDMX right now (or Blackout is on): a safe moment to install an update. */
+  isIdle(): boolean {
+    const L = this.live;
+    if (L.blackout) return true;
+    const board = L.console && (Object.values(L.console.fixtures).some(f => f.level > 0) || Object.values(L.console.groups).some(g => g.level > 0) || L.console.flash.length > 0);
+    return !this.wizard && !L.scenes.length && !L.chases.length && !(L.cueLists ?? []).some(c => !c.released) && !board
+      && !Object.keys(L.programmer).length && !L.flashAll && !L.highlight.length && !Object.keys(L.groupOverrides).length;
   }
 
   isOn(id: string) { return this.live.scenes.some(s => s.id === id && s.off === undefined); }
@@ -338,6 +358,12 @@ export class Engine extends EventEmitter {
         return profile;
       }
       case 'wizard.cancel': this.endWizard(); break;
+      case 'update.check': return this.updater.check();
+      case 'update.download': await this.updater.download(); return this.updater.status;
+      case 'update.install': await this.updater.install(cmd.when === 'idle' ? 'idle' : 'now'); return this.updater.status;
+      case 'update.cancel': this.updater.cancel(); return this.updater.status;
+      case 'update.rollback': this.updater.rollback(); return this.updater.status;
+      case 'update.settings': this.updater.settings(cmd); return this.updater.status;
       case 'ofl.fetch': {
         const key = String(cmd.key).trim().replace(/^https?:\/\/open-fixture-library\.org\//, '').replace(/\.json$/, '');
         if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(key)) throw new Error('Use the form manufacturer/fixture, e.g. chauvet-dj/slimpar-64');

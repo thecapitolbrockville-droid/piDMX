@@ -1,0 +1,113 @@
+# Builds a piDMX release and publishes it to the public downloads repo, where installed copies
+# of piDMX look for updates.
+#   Start it by pushing a tag:  git tag v0.3.0 && git push origin v0.3.0
+#   (or run it by hand from the Actions tab: it then builds everything but does not publish)
+# Needs one secret in this repo: RELEASES_TOKEN, a fine-grained GitHub token with
+# "Contents: Read and write" on thecapitolbrockville-droid/piDMX-releases only.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  # on pull requests: test and build the bundle and Windows installer (no Pi image, nothing published)
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      pi_image:
+        description: Also build the Raspberry Pi image (takes about 40 minutes)
+        type: boolean
+        default: false
+
+env:
+  RELEASES_REPO: thecapitolbrockville-droid/piDMX-releases
+
+jobs:
+  bundle:
+    name: App bundle and Windows installer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Check the tag matches package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "v$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME}"
+      - run: node tools/make-release.mjs --repo "$RELEASES_REPO"
+      - run: sudo apt-get update && sudo apt-get install -y nsis
+      - run: node tools/make-windows-installer.mjs
+      - run: cp deploy/install-pi.sh build/release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            build/release/*.tgz
+            build/release/*.exe
+            build/release/latest.json
+            build/release/install-pi.sh
+            build/release/RELEASE_NOTES.md
+
+  pi-image:
+    name: Raspberry Pi image
+    needs: bundle
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.pi_image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: build/release }
+      - run: |
+          cp build/release/pidmx-*.tgz deploy/pi-image/stage-pidmx/00-install/files/pidmx.tgz
+          cp deploy/install-pi.sh deploy/pi-image/stage-pidmx/00-install/files/install-pi.sh
+          echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+      - uses: usimd/pi-gen-action@v1
+        id: build
+        with:
+          image-name: piDMX-${{ env.VERSION }}-pi
+          pi-gen-version: arm64
+          release: bookworm
+          stage-list: stage0 stage1 stage2 ./deploy/pi-image/stage-pidmx
+          export-last-stage-only: true
+          compression: xz
+          hostname: pidmx
+          username: pidmx-admin
+          password: pidmx
+          enable-ssh: 1
+          locale: en_CA.UTF-8
+          timezone: America/Toronto
+          keyboard-keymap: us
+          keyboard-layout: English (US)
+          verbose-output: true
+      - run: cp "${{ steps.build.outputs.image-path }}" "build/release/piDMX-${VERSION}-raspberry-pi.img.xz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-image
+          path: build/release/*.img.xz
+          compression-level: 0
+
+  publish:
+    name: Publish to the downloads repo
+    needs: [bundle, pi-image]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Give an empty downloads repo its first file (a release needs at least one commit to tag)
+        env: { GH_TOKEN: '${{ secrets.RELEASES_TOKEN }}' }
+        run: |
+          if ! gh api "repos/$RELEASES_REPO/commits?per_page=1" >/dev/null 2>&1; then
+            printf '# piDMX downloads\n\nFinished versions of piDMX, the lighting controller: the Windows installer, the Raspberry Pi image and the update files that installed copies check for.\n\nGet the newest from [Releases](../../releases/latest).\n' > README.md
+            gh api -X PUT "repos/$RELEASES_REPO/contents/README.md" -f message="piDMX downloads" -f content="$(base64 -w0 README.md)"
+          fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ env.RELEASES_REPO }}
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          name: piDMX ${{ github.ref_name }}
+          body_path: dist/RELEASE_NOTES.md
+          make_latest: true
+          files: dist/*

@@ -4,7 +4,22 @@ A universal DMX lighting controller. A Raspberry Pi (or any PC) runs the **engin
 
 Spec: `piDMX_SPEC_v0.5.md` (Dropbox, `/_GENEAU_APP/_APP-HUB/piDMX`). This is version 0.1.0, the first working build.
 
-## Try it now (no lights needed)
+## Install
+
+piDMX runs on your own Raspberry Pi or Windows PC. It never needs the internet to run the lights. It only uses the internet to check for updates.
+
+- **Windows PC:** download `piDMX-Setup-<version>.exe` from the [piDMX downloads](https://github.com/thecapitolbrockville-droid/piDMX-releases/releases/latest), run it, then open **piDMX** from the Start menu. It opens in its own window. No admin rights are needed. Tick "Start piDMX when Windows starts" to keep the lights running after a reboot.
+- **New Raspberry Pi:** download `piDMX-<version>-raspberry-pi.img.xz`, flash it to an SD card with [Raspberry Pi Imager](https://www.raspberrypi.com/software/) ("Use custom"), start the Pi, then open **http://pidmx.local**. The image has piDMX ready on port 80. You can sign in to the Pi itself as `pidmx-admin` with the password `pidmx`; change it with `passwd`.
+- **A Pi you already set up:** `curl -fsSL https://github.com/thecapitolbrockville-droid/piDMX-releases/releases/latest/download/install-pi.sh | sudo bash`
+
+**Updates:** piDMX checks for a new version every 6 hours and shows an **Update** button when one is out. It never interrupts a show:
+- It downloads the new version in the background, checks it isn't damaged, and only switches when you press **Install**. You can choose for it to wait until the lights are idle.
+- It keeps the previous version. If a new version doesn't start properly, piDMX goes back by itself.
+- You can also go back by hand in **Setup > Updates**.
+
+How releases are made: [docs/RELEASING.md](docs/RELEASING.md).
+
+## Try it from the source code (no lights needed)
 
 Needs [Node.js 22](https://nodejs.org).
 
@@ -39,9 +54,11 @@ When the interface arrives, follow [docs/FIRST-DAY-WITH-THE-INTERFACE.md](docs/F
 
 ## On the Raspberry Pi
 
+Use the ready-made image or the one-line installer above. To build a Pi from this source code instead:
+
 ```bash
 git clone <this repo> && cd piDMX
-sudo ./deploy/install-pi.sh --hostname pidmx
+sudo ./deploy/install-pi.sh --from-source --hostname pidmx
 ```
 
 This installs Node.js, builds piDMX, and sets it up as a system service that starts on boot and restarts itself within a second if it ever stops. Then open **http://pidmx.local** from the PC or a phone. Add `--hotspot "a-password"` to make the Pi start its own "piDMX" Wi-Fi when there's no known network.
@@ -71,7 +88,6 @@ Logs: `journalctl -u pidmx -f`. Show data lives in `/var/lib/pidmx` (with the la
 
 - 3D speed work: baked room lighting and instancing (the Stage Builder's quality tiers are in already).
 - The effects engine, glTF venue import, moving-head pan/tilt in 3D.
-- Desktop installer (Electron) for the PC. For now, run it with Node.js as above.
 - Updating the offline fixture library from inside the app (for now, drop a newer snapshot into packages/engine/library/).
 
 ## Developer notes
@@ -84,6 +100,8 @@ deploy/           Pi installer, systemd service, udev rule, PC start scripts
 tools/            port-stage-builder.mjs: re-port a new Stage Builder prototype
 ```
 
+- `node tools/make-release.mjs` builds the release bundle and update feed into `build/release/`. `node tools/make-windows-installer.mjs` then builds the Windows installer (needs NSIS).
+- `deploy/launcher.mjs` starts the installed version, switches versions after an update, and rolls back if the new one fails. `packages/engine/src/updater.ts` checks the feed, downloads and installs.
 - `npm test` runs the tests (mixer, fades, patch, wizard, OFL import, Art-Net/sACN/ENTTEC packets).
 - `npm run typecheck` checks all three packages.
 - New Stage Builder prototype? `npm run port-stage -- path/to/stage-builder_vN.html` regenerates the 3D view from it. Don't edit `packages/web/src/stage/builder.js` by hand.
