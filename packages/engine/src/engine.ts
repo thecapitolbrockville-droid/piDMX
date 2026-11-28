@@ -1,0 +1,345 @@
+// The engine: single source of truth. Holds the show and the live state, runs the mixer
+// at the show's frame rate, feeds the output thread, and applies commands from clients.
+
+import { EventEmitter } from 'node:events';
+import { Worker } from 'node:worker_threads';
+import os from 'node:os';
+import {
+  checkPatch, emptyLive, emptyShow, fromOfl, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
+  type Command, type EngineInfo, type LiveState, type OutputStatus, type Scene, type Show, type ShowKey,
+} from '@pidmx/core';
+import { Store } from './store.js';
+import { listSerialPorts } from './outputs/enttec.js';
+
+export const VERSION = '0.1.0';
+const MAX_UNIVERSES = 16;
+
+export interface EngineOptions {
+  dataDir: string;
+  /** Overrides every universe's outputs at start (e.g. --output sim). */
+  outputOverride?: Show['universes'][number]['outputs'];
+  workerUrl: URL;
+}
+
+export class Engine extends EventEmitter {
+  show: Show;
+  live: LiveState;
+  mixer: Mixer;
+  wizard: WizardSession | null = null;
+  frames = new Map<number, Uint8Array>();
+  outputs: OutputStatus[] = [];
+  private store: Store;
+  private worker: Worker | null = null;
+  private shared = new SharedArrayBuffer(512 * MAX_UNIVERSES);
+  private sharedView = new Uint8Array(this.shared);
+  private slots = new Map<number, number>();
+  private timer: NodeJS.Timeout | null = null;
+  private started = Date.now();
+  private taps = new Map<string, number[]>();
+  private saveShowT: NodeJS.Timeout | null = null;
+  private saveLiveT: NodeJS.Timeout | null = null;
+  private tickCount = 0;
+  private measuredFps = 0;
+
+  constructor(private opts: EngineOptions) {
+    super();
+    this.store = new Store(opts.dataDir);
+    const saved = this.store.read<Show>('show.json');
+    let show: Show;
+    try { show = saved ? normalizeShow(saved) : venueShow(); } catch { show = venueShow(); }
+    if (opts.outputOverride) show.universes = show.universes.map(u => ({ ...u, outputs: opts.outputOverride! }));
+    this.show = show;
+    this.mixer = new Mixer(show);
+    this.live = this.restoreLive();
+    if (!saved) this.store.write('show.json', show, true);
+  }
+
+  // ---------- lifecycle ----------
+
+  start() {
+    this.startWorker();
+    const period = 1000 / this.show.settings.fps;
+    let next = Date.now() + period;
+    let last = Date.now();
+    const loop = () => {
+      this.tick();
+      this.tickCount++;
+      const now = Date.now();
+      if (now - last >= 2000) { this.measuredFps = Math.round((this.tickCount * 1000) / (now - last)); this.tickCount = 0; last = now; }
+      next += period;
+      const wait = next - now;
+      if (wait < -period * 5) next = now + period;
+      this.timer = setTimeout(loop, Math.max(0, wait));
+    };
+    this.timer = setTimeout(loop, period);
+  }
+
+  async stop() {
+    if (this.timer) clearTimeout(this.timer);
+    this.flushSaves();
+    if (this.worker) {
+      const w = this.worker; this.worker = null;
+      w.postMessage({ t: 'stop' });
+      await new Promise(res => { const t = setTimeout(res, 1500); w.once('exit', () => { clearTimeout(t); res(null); }); });
+    }
+  }
+
+  private startWorker() {
+    const w = new Worker(this.opts.workerUrl, { workerData: { buffer: this.shared } });
+    this.worker = w;
+    w.on('message', (m: { t: string; outputs: OutputStatus[] }) => { if (m.t === 'status') { this.outputs = m.outputs; } });
+    w.on('error', e => { console.error('[output] worker error', e); });
+    w.on('exit', code => {
+      if (this.worker !== w) return;
+      console.error(`[output] worker stopped (${code}); restarting`);
+      this.worker = null;
+      setTimeout(() => this.startWorker(), 500);
+    });
+    this.configureOutputs();
+  }
+
+  private configureOutputs() {
+    this.slots.clear();
+    const universes = this.show.universes.slice(0, MAX_UNIVERSES).map((u, i) => { this.slots.set(u.id, i); return { id: u.id, slot: i, outputs: u.outputs, enabled: u.enabled }; });
+    this.worker?.postMessage({ t: 'config', cfg: { universes, fps: this.show.settings.fps } });
+  }
+
+  // ---------- the frame ----------
+
+  private tick() {
+    const now = Date.now();
+    if (this.wizard) {
+      const vals = this.wizard.values(now);
+      const m = new Map<number, number>();
+      vals.forEach((v, i) => { const idx = this.wizard!.s.address - 1 + i; if (idx < 512) m.set(idx, v); });
+      // wizard owns that light's channels; nothing else should drive them
+      const existing = this.mixer.rawOverrides.get(this.wizard.s.universe);
+      if (existing) for (const [i, v] of existing) if (!m.has(i)) m.set(i, v);
+      this.mixer.rawOverrides.set(this.wizard.s.universe, m);
+      if (this.wizard.s.phase === 'ranges' && this.wizard.sweepDone(now)) { this.wizard.finishRanges(now); this.emitWizard(); }
+    }
+    const { frames, finished } = this.mixer.compute(this.live, now);
+    if (finished.length) {
+      this.live.scenes = this.live.scenes.filter(s => !finished.includes(s.id) || s.off === undefined);
+      this.liveChanged();
+    }
+    this.frames = frames;
+    for (const [u, f] of frames) {
+      const slot = this.slots.get(u);
+      if (slot !== undefined) this.sharedView.set(f, slot * 512);
+    }
+    this.emit('frame', frames);
+  }
+
+  // ---------- persistence ----------
+
+  private restoreLive(): LiveState {
+    const saved = this.store.read<LiveState>('live.json');
+    const live = { ...emptyLive(), ...(saved ?? {}) };
+    const now = Date.now();
+    // bring back the last look instantly: scenes that were on are fully on, fading-out ones are gone
+    live.scenes = (live.scenes ?? []).filter(s => s.off === undefined && this.mixer.scene(s.id)?.mode !== 'flash').map(s => ({ ...s, on: now - 3600_000 }));
+    live.chases = (live.chases ?? []).filter(c => this.show.chases.some(x => x.id === c.id)).map(c => ({ ...c, started: now }));
+    live.highlight = []; live.flashAll = false;
+    return live;
+  }
+
+  private liveChanged() {
+    this.emit('live', this.live);
+    if (this.saveLiveT) clearTimeout(this.saveLiveT);
+    this.saveLiveT = setTimeout(() => { this.saveLiveT = null; this.saveLive(); }, 500);
+  }
+
+  private saveLive() { try { this.store.write('live.json', this.live); } catch (e) { console.error('[store] live save failed', e); } }
+
+  private showChanged(outputsToo = false) {
+    this.mixer = new Mixer(this.show);
+    // drop live references to things that no longer exist
+    this.live.scenes = this.live.scenes.filter(s => this.mixer.scene(s.id));
+    this.live.chases = this.live.chases.filter(c => this.show.chases.some(x => x.id === c.id));
+    const fixtureIds = new Set(this.show.fixtures.map(f => f.id));
+    for (const id of Object.keys(this.live.programmer)) if (!fixtureIds.has(id)) delete this.live.programmer[id];
+    if (outputsToo) this.configureOutputs();
+    this.emit('show', this.show);
+    this.liveChanged();
+    if (this.saveShowT) clearTimeout(this.saveShowT);
+    this.saveShowT = setTimeout(() => { this.saveShowT = null; this.saveShow(); }, 300);
+  }
+
+  private saveShow() { try { this.store.write('show.json', this.show, true); } catch (e) { console.error('[store] show save failed', e); } }
+
+  flushSaves() {
+    if (this.saveShowT) { clearTimeout(this.saveShowT); this.saveShowT = null; this.saveShow(); }
+    if (this.saveLiveT) { clearTimeout(this.saveLiveT); this.saveLiveT = null; }
+    this.saveLive();
+  }
+
+  async info(withPorts = false): Promise<EngineInfo> {
+    return {
+      version: VERSION, host: os.hostname(), uptime: Math.round((Date.now() - this.started) / 1000), fps: this.measuredFps,
+      outputs: this.outputs, dataDir: this.opts.dataDir, serialPorts: withPorts ? await listSerialPorts() : undefined,
+    };
+  }
+
+  // ---------- commands ----------
+
+  private sceneOn(scene: Scene, now: number) {
+    if (scene.mode === 'exclusive') {
+      for (const s of this.live.scenes) {
+        const other = this.mixer.scene(s.id);
+        if (s.id !== scene.id && other?.mode === 'exclusive' && (other.bank ?? '') === (scene.bank ?? '') && s.off === undefined) this.release(s.id, now);
+      }
+    }
+    const existing = this.live.scenes.find(s => s.id === scene.id);
+    if (existing && existing.off === undefined) return;
+    if (existing) this.live.scenes = this.live.scenes.filter(s => s !== existing);
+    this.live.scenes.push({ id: scene.id, on: now, seq: ++this.live.seqCounter });
+  }
+
+  private release(id: string, now: number) {
+    const s = this.live.scenes.find(x => x.id === id && x.off === undefined);
+    if (!s) return;
+    const sc = this.mixer.scene(id);
+    s.offFrom = sceneLevel(s, sc, now);
+    s.off = now;
+    if (sc?.mode === 'flash' || !sc?.fadeOut) this.live.scenes = this.live.scenes.filter(x => x !== s);
+  }
+
+  isOn(id: string) { return this.live.scenes.some(s => s.id === id && s.off === undefined); }
+
+  async apply(cmd: Command): Promise<unknown> {
+    const now = Date.now();
+    const L = this.live;
+    switch (cmd.op) {
+      case 'scene.toggle': { const sc = this.mixer.scene(cmd.id); if (!sc) throw new Error('No such scene'); this.isOn(cmd.id) ? this.release(cmd.id, now) : this.sceneOn(sc, now); break; }
+      case 'scene.on': { const sc = this.mixer.scene(cmd.id); if (sc) this.sceneOn(sc, now); break; }
+      case 'scene.off': this.release(cmd.id, now); break;
+      case 'scene.flash': { const sc = this.mixer.scene(cmd.id); if (!sc) break; if (cmd.down) this.sceneOn(sc, now); else this.release(cmd.id, now); break; }
+      case 'scenes.clear': for (const s of [...L.scenes]) this.release(s.id, now); L.chases = []; break;
+      case 'chase.toggle': {
+        if (L.chases.some(c => c.id === cmd.id)) L.chases = L.chases.filter(c => c.id !== cmd.id);
+        else if (this.show.chases.some(c => c.id === cmd.id)) L.chases.push({ id: cmd.id, started: now, seq: ++L.seqCounter, speed: 1 });
+        break;
+      }
+      case 'chase.tap': {
+        const t = (this.taps.get(cmd.id) ?? []).filter(x => now - x < 2500); t.push(now); this.taps.set(cmd.id, t.slice(-5));
+        const rc = L.chases.find(c => c.id === cmd.id);
+        if (rc && t.length >= 2) { const iv = (t[t.length - 1] - t[0]) / (t.length - 1); rc.bpm = Math.round(60000 / iv); rc.started = now; }
+        break;
+      }
+      case 'chase.speed': { const rc = L.chases.find(c => c.id === cmd.id); if (rc) rc.speed = Math.max(0.25, Math.min(4, cmd.speed)); break; }
+      case 'master': L.master = clamp01(cmd.value); break;
+      case 'group.level': L.groupLevels[cmd.id] = clamp01(cmd.value); break;
+      case 'group.override': if (cmd.value) L.groupOverrides[cmd.id] = { ...L.groupOverrides[cmd.id], ...cmd.value }; else delete L.groupOverrides[cmd.id]; break;
+      case 'overrides.clear': L.groupOverrides = {}; break;
+      case 'blackout': L.blackout = !!cmd.on; break;
+      case 'flashAll': L.flashAll = !!cmd.on; break;
+      case 'programmer.set':
+        for (const id of cmd.fixtureIds) {
+          const lay = this.mixer.layout(id); if (!lay) continue;
+          const p = (L.programmer[id] ??= {});
+          for (const [ch, v] of Object.entries(cmd.values)) if (lay.channels.some(c => c.name === ch)) p[ch] = Math.max(0, Math.min(255, Math.round(v)));
+        }
+        break;
+      case 'programmer.clear': if (cmd.fixtureIds) for (const id of cmd.fixtureIds) delete L.programmer[id]; else L.programmer = {}; break;
+      case 'programmer.record': {
+        const values = Object.entries(L.programmer).flatMap(([fixtureId, chans]) => Object.entries(chans).map(([channel, value]) => ({ fixtureId, channel, value })));
+        if (!values.length) throw new Error('The programmer is empty: set some lights first.');
+        let scene = cmd.sceneId ? this.show.scenes.find(s => s.id === cmd.sceneId) : undefined;
+        if (scene) {
+          const merged = cmd.merge ? new Map(scene.values.map(v => [v.fixtureId + '\0' + v.channel, v])) : new Map();
+          for (const v of values) merged.set(v.fixtureId + '\0' + v.channel, v);
+          scene.values = [...merged.values()];
+          Object.assign(scene, pick(cmd, ['name', 'color', 'fadeIn', 'fadeOut', 'mode', 'bank']));
+        } else {
+          scene = { id: 's-' + Math.random().toString(36).slice(2, 9), name: cmd.name || 'Scene', values, fadeIn: cmd.fadeIn ?? this.show.settings.defaultFade, fadeOut: cmd.fadeOut ?? this.show.settings.defaultFade, mode: cmd.mode ?? 'toggle', bank: cmd.bank, color: cmd.color ?? '#ffb347' };
+          this.show.scenes.push(scene);
+        }
+        this.showChanged();
+        return scene;
+      }
+      case 'highlight': L.highlight = cmd.fixtureIds; break;
+      case 'raw.set': {
+        const m = this.mixer.rawOverrides.get(cmd.universe) ?? new Map<number, number>();
+        m.set(cmd.channel - 1, Math.max(0, Math.min(255, Math.round(cmd.value))));
+        this.mixer.rawOverrides.set(cmd.universe, m);
+        break;
+      }
+      case 'raw.clear': if (cmd.universe) this.mixer.rawOverrides.delete(cmd.universe); else this.mixer.rawOverrides.clear(); break;
+      case 'show.set': {
+        const k = cmd.key as ShowKey;
+        const next = normalizeShow({ ...this.show, [k]: cmd.value });
+        this.show = next;
+        this.showChanged(k === 'universes' || k === 'settings');
+        if (k === 'fixtures') return checkPatch(this.mixer.reg, this.show.fixtures);
+        break;
+      }
+      case 'show.replace': this.show = normalizeShow(cmd.show); this.live = emptyLive(); this.mixer.rawOverrides.clear(); this.showChanged(true); break;
+      case 'show.reset': this.show = cmd.template === 'venue' ? venueShow() : emptyShow(); this.live = emptyLive(); this.showChanged(true); break;
+      case 'output.restart': this.configureOutputs(); break;
+      // ----- "What is this light?" wizard -----
+      case 'wizard.start':
+        this.wizard = new WizardSession({ universe: cmd.universe, address: cmd.address ?? 1, channels: cmd.channels }, now);
+        break;
+      case 'wizard.answer': this.wizard?.answer(cmd.answer, cmd.description, now); break;
+      case 'wizard.mark': this.wizard?.markChange(cmd.label, now); break;
+      case 'wizard.renameMarker': this.wizard?.renameMarker(cmd.index, cmd.label); break;
+      case 'wizard.finishRanges': this.wizard?.finishRanges(now); break;
+      case 'wizard.lightBack': this.wizard?.lightIsBack(now); break;
+      case 'wizard.replay': this.wizard?.replay(now); break;
+      case 'wizard.hold': this.wizard?.hold(cmd.value); break;
+      case 'wizard.footprint': this.wizard?.confirmFootprint(cmd.channels); break;
+      case 'wizard.stop': this.wizard?.stop(); break;
+      case 'wizard.resume': this.wizard?.resume(now); break;
+      case 'wizard.save': {
+        if (!this.wizard) throw new Error('No wizard running');
+        const id = 'wiz-' + Math.random().toString(36).slice(2, 9);
+        const profile = this.wizard.toProfile({ id, model: cmd.model || 'Learned light', manufacturer: cmd.manufacturer, shape: (cmd.shape as any) || 'par' });
+        this.show.profiles.push(profile);
+        this.endWizard();
+        this.showChanged();
+        return profile;
+      }
+      case 'wizard.cancel': this.endWizard(); break;
+      case 'ofl.fetch': {
+        const key = String(cmd.key).trim().replace(/^https?:\/\/open-fixture-library\.org\//, '').replace(/\.json$/, '');
+        if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(key)) throw new Error('Use the form manufacturer/fixture, e.g. chauvet-dj/slimpar-64');
+        let json: unknown = null, why = '';
+        for (const url of [oflUrl(key), oflRawUrl(key)]) {
+          try { const res = await fetch(url, { signal: AbortSignal.timeout(10_000) }); if (res.ok) { json = await res.json(); break; } why = `answered ${res.status}`; }
+          catch (e) { why = (e as Error).message; }
+        }
+        if (!json) throw new Error(`Could not download ${key} from the Open Fixture Library (${why}). Is the engine online? You can also import the .json file.`);
+        const profile = fromOfl(json as any, { key });
+        this.show.profiles = [...this.show.profiles.filter(p => p.id !== profile.id), profile];
+        this.showChanged();
+        return profile;
+      }
+      default: throw new Error('Unknown command');
+    }
+    if (cmd.op.startsWith('wizard.')) this.emitWizard();
+    this.liveChanged();
+    return undefined;
+  }
+
+  private endWizard() {
+    if (this.wizard) this.mixer.rawOverrides.delete(this.wizard.s.universe);
+    this.wizard = null;
+    this.emitWizard();
+  }
+
+  emitWizard() { this.emit('wizard', this.wizardView()); }
+
+  wizardView() {
+    const w = this.wizard; if (!w) return null;
+    const now = Date.now();
+    return { ...structuredClone(w.s), summary: w.summary(), value: w.currentValue(now), sweepStep: w.sweepStep(now) };
+  }
+}
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, Number(v) || 0));
+function pick<T extends object, K extends keyof T>(o: T, keys: K[]): Partial<T> {
+  const out: Partial<T> = {};
+  for (const k of keys) if (o[k] !== undefined) out[k] = o[k];
+  return out;
+}

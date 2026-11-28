@@ -1,0 +1,85 @@
+# piDMX
+
+A universal DMX lighting controller. A Raspberry Pi (or any PC) runs the **engine**, which holds the show and sends DMX to the lights. You set everything up from a **PC browser**, run the show from your **phone**, and see it live in **3D**.
+
+Spec: `piDMX_SPEC_v0.5.md` (Dropbox, `/_GENEAU_APP/_APP-HUB/piDMX`). This is version 0.1.0, the first working build.
+
+## Try it now (no lights needed)
+
+Needs [Node.js 22](https://nodejs.org).
+
+```bash
+npm ci
+npm run build
+npm start -- --output sim
+```
+
+Open http://localhost:8080 on the PC. On a phone on the same Wi-Fi, open `http://<pc-name>.local:8080` (phones go straight to the Play screen). The 3D view is at http://localhost:8080/stage.html.
+
+The first run loads Curt's axe venue: 28 patched lights from the patch sheet, groups, a few starting scenes, a chase and a phone layout. With `--output sim` nothing is sent to hardware: the 3D view and the DMX monitor show exactly what the lights would get.
+
+On Windows you can double-click `deploy\start-pc.bat` instead.
+
+## Sending to real lights
+
+Pick the output in **Setup > Outputs & monitor**, or start the engine with `--output`:
+
+| Output | What it is | Start option |
+|---|---|---|
+| Simulated | No hardware. For trying things out and pre-programming in 3D. | `--output sim` |
+| USB-DMX (ENTTEC DMX USB Pro style) | A USB box with an XLR socket. Recommended: it has its own chip for DMX timing, so the lights never flicker even if the computer is busy. piDMX finds it by itself and reconnects if it's unplugged. | `--output enttec` or `--output enttec:/dev/ttyUSB0` / `enttec:COM3` |
+| Art-Net | DMX over the network, to an Art-Net node (a box that turns network into XLR) or lights that accept Art-Net. | `--output artnet:192.168.1.50:0` (IP, then universe) |
+| sACN (E1.31) | The other DMX-over-network standard. | `--output sacn:1` |
+
+You can send one universe to several outputs at once (`--output sim,artnet:192.168.1.50`). Settings chosen in the Outputs screen are saved in the show; `--output` overrides them for that run.
+
+To run the venue from piDMX, the DMX cable that now comes out of the Obey 70 goes into the USB-DMX interface (or Art-Net node) instead. Your lights keep their current addresses: the patch matches Curt's sheet, and the Patch screen shows the Obey 70 button for every address (for example `d129` = `5A ch 1`).
+
+## On the Raspberry Pi
+
+```bash
+git clone <this repo> && cd piDMX
+sudo ./deploy/install-pi.sh --hostname pidmx
+```
+
+This installs Node.js, builds piDMX, and sets it up as a system service that starts on boot and restarts itself within a second if it ever stops. Then open **http://pidmx.local** from the PC or a phone. Add `--hotspot "a-password"` to make the Pi start its own "piDMX" Wi-Fi when there's no known network.
+
+Logs: `journalctl -u pidmx -f`. Show data lives in `/var/lib/pidmx` (with the last 20 versions in `backups/`).
+
+## How it stays reliable
+
+- **The DMX loop runs in its own thread.** The engine works out the frame and puts it in shared memory; a separate output thread sends whatever is there at a steady 40 frames a second. A slow phone, a busy 3D view or a big save can't delay or stop it.
+- **The lights hold their last look.** If every phone and PC disconnects, nothing changes. What's on is saved as it changes, so after a reboot or power cut the same scenes come straight back.
+- **Nothing is half-saved.** Shows are written to a temporary file, flushed to disk, then swapped in. If a file is ever damaged, the previous copy is used.
+- **The 3D view only listens.** It gets the final values the lights get (after scenes, faders and blackout) and draws them. It never sends anything to the lights.
+- **Bad files can't crash it.** Every show file and every command is checked before use.
+
+## What's in this version
+
+- **Engine:** HTP/LTP mixing (brightest wins for intensity, latest wins for colour), fades, scenes (toggle, flash, exclusive banks), chases (forward/reverse/bounce/random, BPM, tap tempo), grand master, group faders, blackout, flash-all, identify, a "virtual dimmer" for 3-channel lights with no dimmer channel, and an engine-made strobe for cheap lights.
+- **Setup (PC):** Program & scenes (pick lights or groups, colour and level, channel sliders with range names, record and update scenes), Patch (add lights, auto-address, 512-cell address map, overlap warnings with "Move to next free address", Find, printable patch sheet with Obey 70 buttons), Groups, Chases, Phone screen layout (pages, buttons, faders, live-colour groups, PIN), Fixtures, the "What is this light?" wizard, Outputs & DMX monitor (with raw channel test), and Show file (download, open, start over).
+- **Phone (Play):** big scene buttons, faders, live colour/level/strobe per group, Blackout, Flash All (hold), Clear Live, optional PIN, Add to Home Screen. No setup on the phone.
+- **3D:** the Stage Builder, ported in and driven live by the engine. Curt's measured venue loads into the show the first time and travels with the show file.
+- **Fixtures:** built-in generic RGB/RGBW/dimmer/36-LED mini flat par profiles; Open Fixture Library import (by key, downloaded on the engine, or from a JSON file); profile editor (channel order, types, ranges, modes) with OFL-style export; the wizard, which learns an unknown light channel by channel (with a STOP button and Space key, reset-channel locking, range mapping, and re-testing of "dead" channels once the light is open).
+
+## Not done yet
+
+- 3D speed work: baked room lighting and instancing (the Stage Builder's quality tiers are in already).
+- Cue lists (GO/BACK), the effects engine, glTF venue import, moving-head pan/tilt in 3D.
+- Desktop installer (Electron) for the PC. For now, run it with Node.js as above.
+- A bundled offline copy of the Open Fixture Library (its licence needs checking first).
+
+## Developer notes
+
+```
+packages/core     shared logic: types, profiles, patch checks, mixer, OFL import, wizard, protocol
+packages/engine   Node.js engine: output thread + drivers, HTTP/WebSocket server, storage
+packages/web      web app: index.html (setup), play.html (phone), stage.html (3D)
+deploy/           Pi installer, systemd service, udev rule, PC start scripts
+tools/            port-stage-builder.mjs: re-port a new Stage Builder prototype
+```
+
+- `npm test` runs the tests (mixer, fades, patch, wizard, OFL import, Art-Net/sACN/ENTTEC packets).
+- `npm run typecheck` checks all three packages.
+- New Stage Builder prototype? `npm run port-stage -- path/to/stage-builder_vN.html` regenerates the 3D view from it. Don't edit `packages/web/src/stage/builder.js` by hand.
+- Web UI development with hot reload: run the engine (`npm start`), then `npm run dev -w @pidmx/web` (it proxies to the engine on port 8080).

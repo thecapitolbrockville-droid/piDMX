@@ -1,0 +1,187 @@
+// The output mixer (spec 5.7). For every channel, every frame:
+// 1 fixture defaults, 2 scenes/chases (intensity HTP, everything else LTP, with fades),
+// 3 phone live overrides per group, 4 group faders + grand master (intensity only),
+// 5 programmer, 6 highlight / flash-all, 7 blackout, 8 raw test overrides.
+// Fixtures with no dimmer channel (cheap 3ch RGB) get a "virtual dimmer":
+// the master and group faders scale their colour channels instead.
+
+import { colorToChannelValues, isColor } from './color.js';
+import { ProfileRegistry } from './profiles.js';
+import type { ActiveScene, ChannelDef, ChannelType, LiveState, PatchedFixture, RunningChase, Scene, Show } from './types.js';
+
+export interface FixtureLayout {
+  fixture: PatchedFixture;
+  universe: number;
+  channels: { name: string; def: ChannelDef; index: number /* 0-based DMX slot */ }[];
+  hasDimmer: boolean;
+  groups: string[];
+}
+
+interface LayerValue { v: number; l: number }
+interface Layer { seq: number; level: number; values: Map<string, LayerValue> }
+
+const key = (fixtureId: string, channel: string) => fixtureId + '\u0000' + channel;
+
+const HTP_TYPES: ReadonlySet<ChannelType> = new Set(['intensity']);
+const BLACKOUT_TYPES = (t: ChannelType) => t === 'intensity' || isColor(t) || t === 'generic' || t === 'strobe' || t === 'program' || t === 'fog';
+
+export function emptyLive(): LiveState {
+  return { scenes: [], chases: [], master: 1, groupLevels: {}, blackout: false, flashAll: false, groupOverrides: {}, programmer: {}, highlight: [], seqCounter: 0 };
+}
+
+export function sceneLevel(s: ActiveScene, scene: Scene | undefined, now: number): number {
+  const fadeIn = scene && scene.mode !== 'flash' ? scene.fadeIn * 1000 : 0;
+  const fadeOut = scene && scene.mode !== 'flash' ? scene.fadeOut * 1000 : 0;
+  const up = fadeIn > 0 ? Math.min(1, Math.max(0, (now - s.on) / fadeIn)) : 1;
+  if (s.off === undefined) return up;
+  const from = s.offFrom ?? up;
+  if (fadeOut <= 0) return 0;
+  return Math.max(0, from * (1 - (now - s.off) / fadeOut));
+}
+
+export class Mixer {
+  readonly reg: ProfileRegistry;
+  readonly layouts: FixtureLayout[] = [];
+  private byId = new Map<string, FixtureLayout>();
+  private sceneMaps = new Map<string, Map<string, number>>();
+  private scenes = new Map<string, Scene>();
+  readonly universes: number[];
+  /** Raw per-universe test values (channel test page, wizard). index 0-511 -> value */
+  rawOverrides = new Map<number, Map<number, number>>();
+
+  constructor(readonly show: Show) {
+    this.reg = new ProfileRegistry(show.profiles);
+    const groupsOf = new Map<string, string[]>();
+    for (const g of show.groups) for (const id of g.fixtureIds) groupsOf.set(id, [...(groupsOf.get(id) ?? []), g.id]);
+    for (const f of show.fixtures) {
+      const p = this.reg.get(f.profileId);
+      const m = p?.modes.find(x => x.name === f.mode);
+      if (!p || !m) continue;
+      const channels: FixtureLayout['channels'] = [];
+      m.channels.forEach((name, i) => {
+        if (!name) return;
+        const def = p.channels[name] ?? { name, type: 'generic' as const };
+        const index = f.address - 1 + i;
+        if (index < 0 || index > 511) return;
+        channels.push({ name, def, index });
+      });
+      const layout = { fixture: f, universe: f.universe, channels, hasDimmer: channels.some(c => c.def.type === 'intensity'), groups: groupsOf.get(f.id) ?? [] };
+      this.layouts.push(layout);
+      this.byId.set(f.id, layout);
+    }
+    for (const s of show.scenes) {
+      this.scenes.set(s.id, s);
+      const m = new Map<string, number>();
+      for (const v of s.values) m.set(key(v.fixtureId, v.channel), v.value);
+      this.sceneMaps.set(s.id, m);
+    }
+    const us = new Set<number>(show.universes.map(u => u.id));
+    for (const l of this.layouts) us.add(l.universe);
+    this.universes = [...us].sort((a, b) => a - b);
+  }
+
+  layout(id: string) { return this.byId.get(id); }
+  scene(id: string) { return this.scenes.get(id); }
+
+  private chaseLayer(rc: RunningChase, now: number): Layer | null {
+    const chase = this.show.chases.find(c => c.id === rc.id);
+    if (!chase || !chase.steps.length) return null;
+    const n = chase.steps.length;
+    const bpm = rc.bpm ?? chase.bpm;
+    const durOf = (i: number) => Math.max(0.05, bpm ? 60 / bpm : chase.steps[i].hold) / rc.speed;
+    const order: number[] = [];
+    if (chase.direction === 'reverse') for (let i = n - 1; i >= 0; i--) order.push(i);
+    else if (chase.direction === 'bounce') { for (let i = 0; i < n; i++) order.push(i); for (let i = n - 2; i > 0; i--) order.push(i); }
+    else for (let i = 0; i < n; i++) order.push(i);
+    const total = order.reduce((a, i) => a + durOf(i), 0);
+    let t = ((now - rc.started) / 1000) % total;
+    let pos = 0;
+    let cycle = Math.floor((now - rc.started) / 1000 / total);
+    for (; pos < order.length; pos++) { const d = durOf(order[pos]); if (t < d) break; t -= d; }
+    pos = Math.min(pos, order.length - 1);
+    let cur = order[pos], prev = order[(pos - 1 + order.length) % order.length];
+    if (chase.direction === 'random') {
+      // deterministic pseudo-random step per slot so every client sees the same thing
+      const slot = cycle * order.length + pos;
+      const rnd = (k: number) => Math.abs(Math.sin(k * 12.9898 + rc.started * 0.001) * 43758.5453) % 1;
+      cur = Math.floor(rnd(slot) * n); prev = Math.floor(rnd(slot - 1) * n);
+    }
+    const fade = Math.min(chase.steps[cur].fade / rc.speed, durOf(cur));
+    const p = fade > 0 ? Math.min(1, t / fade) : 1;
+    const a = this.sceneMaps.get(chase.steps[prev].sceneId) ?? new Map();
+    const b = this.sceneMaps.get(chase.steps[cur].sceneId) ?? new Map();
+    const values = new Map<string, LayerValue>();
+    for (const [k, v] of b) { const pv = a.get(k); values.set(k, pv === undefined ? { v, l: p } : { v: pv + (v - pv) * p, l: 1 }); }
+    for (const [k, v] of a) if (!b.has(k)) values.set(k, { v, l: 1 - p });
+    return { seq: rc.seq, level: 1, values };
+  }
+
+  /** Compute all universes. Returns the frames and the ids of scenes whose fade-out has finished. */
+  compute(live: LiveState, now: number): { frames: Map<number, Uint8Array>; finished: string[] } {
+    const frames = new Map<number, Uint8Array>();
+    for (const u of this.universes) frames.set(u, new Uint8Array(512));
+    const finished: string[] = [];
+    const layers: Layer[] = [];
+    for (const s of live.scenes) {
+      const sc = this.scenes.get(s.id);
+      const level = sceneLevel(s, sc, now);
+      if (s.off !== undefined && level <= 0) { finished.push(s.id); continue; }
+      const m = this.sceneMaps.get(s.id);
+      if (!m || level <= 0) continue;
+      const values = new Map<string, LayerValue>();
+      for (const [k, v] of m) values.set(k, { v, l: 1 });
+      layers.push({ seq: s.seq, level, values });
+    }
+    for (const c of live.chases) { const l = this.chaseLayer(c, now); if (l) layers.push(l); }
+    layers.sort((a, b) => a.seq - b.seq);
+
+    const highlight = new Set(live.highlight);
+    for (const L of this.layouts) {
+      const frame = frames.get(L.universe)!;
+      const id = L.fixture.id;
+      // live phone overrides from every group this fixture is in (later groups win)
+      let ovColor: string | undefined, ovInt: number | undefined, strobeHz = 0;
+      let groupFactor = 1;
+      for (const g of L.groups) {
+        groupFactor *= live.groupLevels[g] ?? 1;
+        const o = live.groupOverrides[g];
+        if (o) { if (o.color) ovColor = o.color; if (o.intensity !== undefined) ovInt = o.intensity; if (o.strobe) strobeHz = Math.max(strobeHz, o.strobe); }
+      }
+      const ovColorVals = ovColor ? colorToChannelValues(ovColor, L.channels.map(c => ({ name: c.name, type: c.def.type }))) : null;
+      const gate = strobeHz > 0 ? ((now * strobeHz / 1000) % 1 < 0.35 ? 1 : 0) : 1;
+      const factor = live.master * groupFactor * gate;
+      const prog = live.programmer[id];
+      for (const c of L.channels) {
+        const t = c.def.type;
+        let v = c.def.default ?? 0;
+        if (!c.def.locked) {
+          const k = key(id, c.name);
+          if (HTP_TYPES.has(t)) {
+            for (const layer of layers) { const lv = layer.values.get(k); if (lv) v = Math.max(v, lv.v * lv.l * layer.level); }
+          } else {
+            for (const layer of layers) { const lv = layer.values.get(k); if (lv) v = v + (lv.v - v) * lv.l * layer.level; }
+          }
+          if (ovColorVals && c.name in ovColorVals) v = ovColorVals[c.name];
+          if (ovInt !== undefined) {
+            if (t === 'intensity') v = ovInt * 255;
+            else if (!L.hasDimmer && isColor(t)) v = v * ovInt;   // virtual dimmer
+          }
+          if (t === 'intensity' || (!L.hasDimmer && isColor(t))) v *= factor;
+          if (prog && c.name in prog) v = prog[c.name];
+          if (highlight.has(id) || live.flashAll) {
+            if (t === 'intensity' || t === 'red' || t === 'green' || t === 'blue' || t === 'white') v = c.def.highlight ?? 255;
+            else if (t === 'strobe' || t === 'program' || t === 'sound') v = 0;
+          }
+          if (live.blackout && BLACKOUT_TYPES(t)) v = 0;
+        }
+        frame[c.index] = Math.max(0, Math.min(255, Math.round(v)));
+      }
+    }
+    for (const [u, m] of this.rawOverrides) {
+      let f = frames.get(u);
+      if (!f) { f = new Uint8Array(512); frames.set(u, f); }
+      for (const [i, v] of m) f[i] = v;
+    }
+    return { frames, finished };
+  }
+}

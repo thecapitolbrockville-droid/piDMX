@@ -1,0 +1,127 @@
+// Curt's axe-throwing venue, from his patch sheet (stage-builder/venue-dmx-patch.md, 2026-11-27).
+// Used as the starting show the first time the engine runs.
+
+import { colorToChannelValues } from './color.js';
+import { ProfileRegistry } from './profiles.js';
+import type { FixtureProfile, Group, PatchedFixture, Scene, SceneValue, Show } from './types.js';
+
+export const WALL_LIGHT_PROFILE: FixtureProfile = {
+  id: 'venue-wall-light-12led-8ch',
+  manufacturer: 'Generic',
+  model: '12 LED wall light 8ch (order to confirm)',
+  source: 'custom',
+  channels: {
+    Dimmer: { name: 'Dimmer', type: 'intensity', default: 0, highlight: 255 },
+    Red: { name: 'Red', type: 'red', default: 0, highlight: 255 },
+    Green: { name: 'Green', type: 'green', default: 0, highlight: 255 },
+    Blue: { name: 'Blue', type: 'blue', default: 0, highlight: 255 },
+    'Ch 5': { name: 'Ch 5', type: 'generic', default: 0 },
+    'Ch 6': { name: 'Ch 6', type: 'generic', default: 0 },
+    Strobe: { name: 'Strobe', type: 'strobe', default: 0, ranges: [{ from: 0, to: 9, label: 'Off' }, { from: 10, to: 255, label: 'Flash slow to fast' }] },
+    'Ch 8': { name: 'Ch 8', type: 'generic', default: 0 },
+  },
+  modes: [{ name: '8ch', channels: ['Dimmer', 'Red', 'Green', 'Blue', 'Ch 5', 'Ch 6', 'Strobe', 'Ch 8'] }],
+  physical: { shape: 'par', beamAngle: 30 },
+  notes: 'Curt\'s Obey 70 uses ch 1, 5, 6, 7, 8 on these, with flash on ch 7. Channels 2-6 and 8 are guesses: confirm with Channel test or the "What is this light?" wizard.',
+};
+
+const fx = (id: string, name: string, address: number, profileId = 'generic-rgb', mode = '4ch', notes?: string): PatchedFixture =>
+  ({ id, name, profileId, mode, universe: 1, address, notes });
+
+export function venueFixtures(): PatchedFixture[] {
+  const list: PatchedFixture[] = [];
+  for (let n = 1; n <= 8; n++) {
+    const base = 1 + 32 * (n - 1);
+    list.push(fx(`lane${n}-seat`, `Lane ${n} RGB Seating`, base));
+    list.push(fx(`lane${n}-lane`, `Lane ${n} RGB Lane`, base + 8));
+    list.push(fx(`lane${n}-uv`, `Lane ${n} UV / White`, base + 16, 'generic-rgb', '4ch', 'Assumed 4ch Dimmer/R/G/B like the others. Confirm what each channel does.'));
+  }
+  list.push(fx('ceiling', 'Ceiling RGB', 289, 'generic-rgb', '4ch', '8 heads over reception share this address.'));
+  list.push(fx('party', 'Party light', 305, 'generic-16ch-effect', '16ch', 'Channel count unknown (16 assumed).'));
+  list.push(fx('wall-desk', 'Wall desk', 340, WALL_LIGHT_PROFILE.id, '8ch', 'Group D on the Obey. Two lights each side of the TV share this address.'));
+  list.push(fx('wall-lights', 'Wall lights', 353, WALL_LIGHT_PROFILE.id, '8ch', '10 lights on top of the brick wall share this address.'));
+  return list;
+}
+
+function colorScene(reg: ProfileRegistry, fixtures: PatchedFixture[], ids: string[], color: string, dimmer = 1): SceneValue[] {
+  const out: SceneValue[] = [];
+  for (const id of ids) {
+    const f = fixtures.find(x => x.id === id);
+    const p = f && reg.get(f.profileId);
+    const m = p?.modes.find(x => x.name === f!.mode);
+    if (!f || !p || !m) continue;
+    const chans = m.channels.filter((c): c is string => !!c).map(n => ({ name: n, type: p.channels[n]?.type ?? 'generic' as const }));
+    const vals = colorToChannelValues(color, chans);
+    for (const c of chans) {
+      if (c.type === 'intensity') out.push({ fixtureId: id, channel: c.name, value: Math.round(255 * dimmer) });
+      else if (c.name in vals) out.push({ fixtureId: id, channel: c.name, value: vals[c.name] });
+    }
+  }
+  return out;
+}
+
+export function venueShow(): Show {
+  const fixtures = venueFixtures();
+  const reg = new ProfileRegistry([WALL_LIGHT_PROFILE]);
+  const lanes = [1, 2, 3, 4, 5, 6, 7, 8];
+  const ids = (suffix: string, which = lanes) => which.map(n => `lane${n}-${suffix}`);
+  const groups: Group[] = [
+    { id: 'g-lane-lights', name: 'Lane lights (targets)', fixtureIds: ids('lane'), color: '#ffb347' },
+    { id: 'g-seating', name: 'Seating', fixtureIds: ids('seat'), color: '#ff6b5a' },
+    { id: 'g-uv', name: 'UV / White', fixtureIds: ids('uv'), color: '#9b7bff' },
+    { id: 'g-left', name: 'Lanes 1-4', fixtureIds: [...ids('seat', [1, 2, 3, 4]), ...ids('lane', [1, 2, 3, 4]), ...ids('uv', [1, 2, 3, 4])], color: '#5cc8ff' },
+    { id: 'g-right', name: 'Lanes 5-8', fixtureIds: [...ids('seat', [5, 6, 7, 8]), ...ids('lane', [5, 6, 7, 8]), ...ids('uv', [5, 6, 7, 8])], color: '#6fd49a' },
+    { id: 'g-reception', name: 'Reception', fixtureIds: ['ceiling', 'wall-desk'], color: '#ffd9a0' },
+    { id: 'g-wall', name: 'Wall lights', fixtureIds: ['wall-lights'], color: '#c070ff' },
+    ...lanes.map(n => ({ id: `g-lane${n}`, name: `Lane ${n}`, fixtureIds: [`lane${n}-seat`, `lane${n}-lane`, `lane${n}-uv`] })),
+  ];
+  const everything = fixtures.filter(f => f.id !== 'party').map(f => f.id);
+  const scene = (id: string, name: string, values: SceneValue[], color: string, extra: Partial<Scene> = {}): Scene =>
+    ({ id, name, values, fadeIn: 2, fadeOut: 2, mode: 'exclusive', bank: 'look', color, ...extra });
+  const scenes: Scene[] = [
+    scene('s-house', 'House (warm)', colorScene(reg, fixtures, everything, '#ffd9a0', 0.85), '#ffd9a0'),
+    scene('s-lanes-white', 'Lanes bright', [
+      ...colorScene(reg, fixtures, ids('lane'), '#ffffff', 1),
+      ...colorScene(reg, fixtures, ids('seat'), '#ffb070', 0.4),
+      ...colorScene(reg, fixtures, ['ceiling', 'wall-desk', 'wall-lights'], '#ffd9a0', 0.6),
+    ], '#ffffff'),
+    scene('s-blue', 'Blue night', colorScene(reg, fixtures, everything, '#1f4dff', 0.9), '#1f4dff'),
+    scene('s-red', 'Red', colorScene(reg, fixtures, everything, '#ff1a10', 0.9), '#ff3020'),
+    scene('s-party', 'Party', [
+      ...colorScene(reg, fixtures, ids('lane', [1, 3, 5, 7]), '#ff00c8'),
+      ...colorScene(reg, fixtures, ids('lane', [2, 4, 6, 8]), '#00e0ff'),
+      ...colorScene(reg, fixtures, ids('seat'), '#7a00ff', 0.7),
+      ...colorScene(reg, fixtures, ids('uv'), '#5a00ff', 1),
+      ...colorScene(reg, fixtures, ['wall-lights', 'wall-desk', 'ceiling'], '#ff00c8', 0.8),
+    ], '#ff00c8', { fadeIn: 0.5, fadeOut: 0.5 }),
+    ...lanes.map(n => scene(`s-celebrate-${n}`, `Lane ${n} bullseye`, colorScene(reg, fixtures, [`lane${n}-lane`, `lane${n}-seat`], '#00ff40', 1), '#00ff40',
+      { mode: 'flash', bank: undefined, fadeIn: 0, fadeOut: 0 })),
+  ];
+  return {
+    format: 'pidmx-show', version: 1, name: 'Axe venue',
+    profiles: [WALL_LIGHT_PROFILE],
+    universes: [{ id: 1, name: 'Universe 1', outputs: [{ type: 'sim' }], enabled: true }],
+    fixtures, groups, scenes,
+    chases: [{ id: 'c-rainbow', name: 'Rainbow lanes', direction: 'forward', color: '#ffb347',
+      steps: ['s-red', 's-party', 's-blue'].map(sceneId => ({ sceneId, hold: 2, fade: 1 })) }],
+    phone: {
+      pages: [
+        { name: 'Looks', pads: [...scenes.slice(0, 5).map(s => ({ sceneId: s.id })), { chaseId: 'c-rainbow' }],
+          faders: [{ master: true }, { groupId: 'g-lane-lights' }, { groupId: 'g-seating' }, { groupId: 'g-reception' }, { groupId: 'g-wall' }] },
+        { name: 'Bullseye', pads: lanes.map(n => ({ sceneId: `s-celebrate-${n}` })), faders: [{ master: true }] },
+      ],
+      liveGroups: ['g-lane-lights', 'g-seating', 'g-uv', 'g-reception', 'g-wall', ...lanes.map(n => `g-lane${n}`)],
+    },
+    settings: { fps: 40, defaultFade: 2 },
+  };
+}
+
+export function emptyShow(name = 'New show'): Show {
+  return {
+    format: 'pidmx-show', version: 1, name, profiles: [],
+    universes: [{ id: 1, name: 'Universe 1', outputs: [{ type: 'sim' }], enabled: true }],
+    fixtures: [], groups: [], scenes: [], chases: [],
+    phone: { pages: [{ name: 'Page 1', pads: [], faders: [{ master: true }] }], liveGroups: [] },
+    settings: { fps: 40, defaultFade: 2 },
+  };
+}

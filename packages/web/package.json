@@ -1,0 +1,6 @@
+{
+  "name": "@pidmx/web", "version": "0.1.0", "private": true, "type": "module",
+  "scripts": { "build": "vite build", "dev": "vite" },
+  "dependencies": { "@pidmx/core": "*", "three": "0.147.0" },
+  "devDependencies": { "@types/three": "0.147.0" }
+}

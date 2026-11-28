@@ -1,0 +1,96 @@
+// WebSocket protocol between the engine and every client (setup PC, phone, 3D view).
+// The engine is the single source of truth: clients send commands, the engine applies them
+// and broadcasts the new state to everyone.
+
+import type { LiveGroupOverride, LiveState, OutputStatus, Show } from './types.js';
+import type { WizardAnswer, WizardState } from './wizard.js';
+
+export type ClientRole = 'setup' | 'play' | 'viz';
+
+export type ShowKey = 'name' | 'profiles' | 'universes' | 'fixtures' | 'groups' | 'scenes' | 'chases' | 'phone' | 'stage' | 'settings';
+
+export type Command =
+  | { op: 'scene.toggle'; id: string }
+  | { op: 'scene.on'; id: string }
+  | { op: 'scene.off'; id: string }
+  | { op: 'scene.flash'; id: string; down: boolean }
+  | { op: 'scenes.clear' }
+  | { op: 'chase.toggle'; id: string }
+  | { op: 'chase.tap'; id: string }
+  | { op: 'chase.speed'; id: string; speed: number }
+  | { op: 'master'; value: number }
+  | { op: 'group.level'; id: string; value: number }
+  | { op: 'group.override'; id: string; value: LiveGroupOverride | null }
+  | { op: 'overrides.clear' }
+  | { op: 'blackout'; on: boolean }
+  | { op: 'flashAll'; on: boolean }
+  // setup only below
+  | { op: 'programmer.set'; fixtureIds: string[]; values: Record<string, number> }
+  | { op: 'programmer.clear'; fixtureIds?: string[] }
+  | { op: 'programmer.record'; sceneId?: string; name: string; color?: string; fadeIn?: number; fadeOut?: number; mode?: 'toggle' | 'flash' | 'exclusive'; bank?: string; merge?: boolean }
+  | { op: 'highlight'; fixtureIds: string[] }
+  | { op: 'raw.set'; universe: number; channel: number; value: number }
+  | { op: 'raw.clear'; universe?: number }
+  | { op: 'show.set'; key: ShowKey; value: unknown }
+  | { op: 'show.replace'; show: Show }
+  | { op: 'show.reset'; template: 'venue' | 'empty' }
+  | { op: 'output.restart' }
+  | { op: 'wizard.start'; universe: number; address?: number; channels?: number }
+  | { op: 'wizard.answer'; answer: WizardAnswer; description?: string }
+  | { op: 'wizard.mark'; label: string }
+  | { op: 'wizard.renameMarker'; index: number; label: string }
+  | { op: 'wizard.finishRanges' }
+  | { op: 'wizard.lightBack' }
+  | { op: 'wizard.replay' }
+  | { op: 'wizard.hold'; value: number }
+  | { op: 'wizard.footprint'; channels: number }
+  | { op: 'wizard.stop' }
+  | { op: 'wizard.resume' }
+  | { op: 'wizard.save'; model: string; manufacturer?: string; shape?: string }
+  | { op: 'wizard.cancel' }
+  | { op: 'ofl.fetch'; key: string };
+
+export type ClientMessage =
+  | { t: 'hello'; role: ClientRole; pin?: string; dmx?: boolean; fps?: number }
+  | { t: 'cmd'; id?: number; cmd: Command }
+  | { t: 'ping'; ts: number };
+
+export interface EngineInfo {
+  version: string;
+  host: string;
+  uptime: number;
+  fps: number;
+  outputs: OutputStatus[];
+  dataDir: string;
+  serialPorts?: { path: string; manufacturer?: string; vendorId?: string; productId?: string }[];
+}
+
+export type ServerMessage =
+  | { t: 'welcome'; role: ClientRole; needPin: boolean; ok: boolean; info: EngineInfo }
+  | { t: 'show'; show: Show }
+  | { t: 'live'; live: LiveState; now: number }
+  | { t: 'dmx'; u: number; data: string /* base64 of 512 bytes */ }
+  | { t: 'info'; info: EngineInfo }
+  | { t: 'wizard'; wizard: (WizardState & { summary: string; value: number; sweepStep: number }) | null }
+  | { t: 'ack'; id?: number; ok: boolean; error?: string; result?: unknown }
+  | { t: 'pong'; ts: number; now: number }
+  | { t: 'toast'; message: string };
+
+export const SETUP_ONLY: ReadonlySet<Command['op']> = new Set([
+  'programmer.set', 'programmer.clear', 'programmer.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset',
+  'output.restart', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch',
+]);
+/** The phone may answer the wizard (spec 4.4, "answer from phone") but nothing else in setup. */
+export const WIZARD_PHONE_OPS: ReadonlySet<Command['op']> = new Set(['wizard.answer', 'wizard.mark', 'wizard.finishRanges', 'wizard.lightBack', 'wizard.replay', 'wizard.hold', 'wizard.stop', 'wizard.resume']);
+
+export function b64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+export function unb64(str: string): Uint8Array {
+  const s = atob(str);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}

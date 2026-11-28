@@ -1,0 +1,134 @@
+// Live link between the 3D Stage Builder and the engine (spec 7A.2).
+// The 3D view never talks to the lights: it receives the final mixed DMX values from the engine
+// (after scenes, faders, blackout) and turns them back into colour and brightness per fixture,
+// so it shows exactly what the real lights are getting.
+
+import { channelValuesToLook, ProfileRegistry, rgbToHex, type ChannelType, type Show } from '@pidmx/core';
+import { EngineClient } from '../client.js';
+
+interface StageFixture { id: string; name: string; kind: string; universe: number; address: number; channels: number; color: string; intensity: number }
+interface StageApi {
+  readonly S: { fixtures: StageFixture[]; name?: string };
+  placeFix(f: StageFixture): void; placeAll(): void; dirty(): void; toast(msg: string): void;
+  layoutJSON(): string; loadLayoutText(txt: string): boolean; loadMyVenue?(): void;
+}
+const st = (window as unknown as { __pidmxStage: StageApi }).__pidmxStage;
+const client = new EngineClient('setup', { dmx: true, fps: 30 });
+
+let live = true;
+let reg: ProfileRegistry | null = null;
+const originals = new Map<string, { color: string; intensity: number }>();
+const lastKey = new Map<string, string>();
+let autoLoaded = false;
+
+// types for a layout fixture that has no matching fixture in the patch, by channel count
+const GENERIC: Record<number, ChannelType[]> = {
+  1: ['intensity'], 3: ['red', 'green', 'blue'], 4: ['intensity', 'red', 'green', 'blue'],
+  7: ['intensity', 'red', 'green', 'blue', 'strobe', 'program', 'speed'], 8: ['intensity', 'red', 'green', 'blue', 'strobe', 'program', 'speed', 'sound'],
+};
+
+function channelTypes(show: Show | null, f: StageFixture): ChannelType[] {
+  const pf = show?.fixtures.find(x => x.universe === (f.universe || 1) && x.address === f.address);
+  if (pf && reg) {
+    const p = reg.get(pf.profileId), m = p?.modes.find(x => x.name === pf.mode);
+    if (p && m) return m.channels.map(c => (c ? p.channels[c]?.type ?? 'generic' : 'unused'));
+  }
+  return GENERIC[f.channels] ?? ['intensity', 'red', 'green', 'blue'];
+}
+
+let lastS: unknown = null;
+function applyFrames() {
+  if (!live) return;
+  if (st.S !== lastS) { lastS = st.S; lastKey.clear(); originals.clear(); }   // a different layout was opened
+  let changed = false;
+  for (const f of st.S.fixtures) {
+    if (!f.address) continue;
+    const frame = client.frames.get(f.universe || 1);
+    if (!frame) continue;
+    if (!originals.has(f.id)) originals.set(f.id, { color: f.color, intensity: f.intensity });
+    const types = channelTypes(client.show, f);
+    const values = types.map((type, i) => ({ type, value: frame[f.address - 1 + i] ?? 0 }));
+    const key = values.map(v => v.value).join(',');
+    if (lastKey.get(f.id) === key) continue;
+    lastKey.set(f.id, key);
+    const look = channelValuesToLook(values);
+    f.color = rgbToHex(look.color);
+    f.intensity = Math.round(look.intensity * 100);
+    st.placeFix(f);
+    changed = true;
+  }
+  if (changed) st.dirty();
+}
+
+function setLive(on: boolean) {
+  live = on;
+  lastKey.clear();
+  if (!on) {
+    for (const f of st.S.fixtures) { const o = originals.get(f.id); if (o) { f.color = o.color; f.intensity = o.intensity; } }
+    originals.clear();
+    st.placeAll(); st.dirty();
+  } else applyFrames();
+  render();
+}
+
+/** The layout with the user's own colours, not the live ones. */
+function cleanLayout(): unknown {
+  const L = JSON.parse(st.layoutJSON()) as { fixtures: StageFixture[] };
+  for (const f of L.fixtures) { const o = originals.get(f.id); if (o) { f.color = o.color; f.intensity = o.intensity; } }
+  return L;
+}
+
+async function saveToShow() {
+  try { await client.cmd({ op: 'show.set', key: 'stage', value: cleanLayout() }); st.toast('Layout saved into the show on the engine'); }
+  catch (e) { st.toast((e as Error).message); }
+}
+
+function loadFromShow() {
+  const stage = client.show?.stage;
+  if (!stage) { st.toast('The show has no 3D layout yet. Press "Save to show" to store this one.'); return; }
+  originals.clear(); lastKey.clear();
+  st.loadLayoutText(JSON.stringify(stage));
+  applyFrames();
+}
+
+// ---------- small panel in the builder's top bar ----------
+const bar = document.createElement('div');
+bar.style.cssText = 'display:flex;gap:8px;align-items:center;font-size:13px';
+document.querySelector('header')?.insertBefore(bar, document.querySelector('header .spacer')?.nextSibling ?? null);
+
+function render() {
+  const ok = client.connected;
+  bar.innerHTML = '';
+  const dot = document.createElement('span');
+  dot.title = ok ? 'Connected to the piDMX engine' : 'Not connected to the engine';
+  dot.style.cssText = `width:8px;height:8px;border-radius:50%;background:${ok ? '#6fd49a' : '#ff6b5a'}`;
+  const lbl = document.createElement('label');
+  lbl.style.cssText = 'display:flex;gap:4px;align-items:center;cursor:pointer';
+  const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = live; cb.onchange = () => setLive(cb.checked);
+  lbl.append(cb, document.createTextNode('Live from engine'));
+  const mk = (t: string, fn: () => void, title: string) => { const b = document.createElement('button'); b.className = 'btn'; b.textContent = t; b.title = title; b.onclick = fn; return b; };
+  bar.append(dot, lbl,
+    mk('Load from show', loadFromShow, 'Open the 3D layout stored in the show on the engine'),
+    mk('Save to show', saveToShow, 'Store this 3D layout in the show, so it travels with the show file'),
+    mk('Setup', () => window.open('./index.html', 'pidmxsetup'), 'Open the setup screen'));
+}
+
+client.on('status', render);
+client.on('show', (s: Show) => {
+  reg = new ProfileRegistry(s.profiles);
+  lastKey.clear();
+  // the first time, open the layout stored in the show (it travels with the show between Pi and PC)
+  if (!autoLoaded && s.stage) loadFromShow();
+  else if (!autoLoaded && /axe/i.test(s.name) && st.loadMyVenue) {
+    // first run with the venue show: open Curt's measured floor plan and store it in the show
+    st.loadMyVenue();
+    setTimeout(saveToShow, 2500);
+  }
+  autoLoaded = true;
+  applyFrames();
+});
+let pending = false;
+client.on('dmx', () => { if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; applyFrames(); }); });
+render();
+// safety net: picks up layouts opened from a file or the builder's own buttons
+setInterval(applyFrames, 500);

@@ -1,0 +1,57 @@
+// piDMX engine entry point.
+//   node dist/engine.js [--port 8080] [--data ./data] [--output sim|enttec[:PORT]|artnet:HOST[:PORTADDR]|sacn[:UNIVERSE]]
+// Environment: PIDMX_PORT, PIDMX_DATA, PIDMX_OUTPUT (same meanings).
+
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import type { OutputConfig } from '@pidmx/core';
+import { Engine, VERSION } from './engine.js';
+import { startServer } from './server.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const arg = (name: string) => { const i = args.indexOf('--' + name); return i >= 0 ? args[i + 1] : undefined; };
+
+export function parseOutput(spec: string | undefined): OutputConfig[] | undefined {
+  if (!spec) return undefined;
+  return spec.split(',').map(s => s.trim()).filter(Boolean).map((s): OutputConfig => {
+    const [kind, a, b] = s.split(':');
+    switch (kind) {
+      case 'sim': return { type: 'sim' };
+      case 'none': return { type: 'none' };
+      case 'enttec': return { type: 'enttec', port: a ? s.slice('enttec:'.length) : 'auto' };
+      case 'artnet': return { type: 'artnet', host: a || '255.255.255.255', portAddress: Number(b ?? 0) };
+      case 'sacn': return { type: 'sacn', universe: Number(a ?? 1) };
+      default: throw new Error(`Unknown output "${s}"`);
+    }
+  });
+}
+
+const port = Number(arg('port') ?? process.env.PIDMX_PORT ?? 8080);
+const dataDir = path.resolve(arg('data') ?? process.env.PIDMX_DATA ?? path.join(os.homedir(), '.pidmx'));
+const webDir = path.resolve(arg('web') ?? process.env.PIDMX_WEB ?? path.join(here, '../../web/dist'));
+const outputOverride = parseOutput(arg('output') ?? process.env.PIDMX_OUTPUT);
+
+const engine = new Engine({ dataDir, outputOverride, workerUrl: new URL('./output-worker.js', import.meta.url) });
+engine.start();
+startServer(engine, { port, webDir });
+
+console.log(`piDMX engine ${VERSION}`);
+console.log(`  show:    ${engine.show.name} (${engine.show.fixtures.length} fixtures, ${engine.show.scenes.length} scenes)`);
+console.log(`  data:    ${dataDir}`);
+console.log(`  outputs: ${engine.show.universes.map(u => `U${u.id} ${u.outputs.map(o => o.type).join('+')}`).join(', ')}`);
+console.log(`  open:    http://localhost:${port}  (phone: http://${os.hostname()}.local:${port}/play)`);
+
+let stopping = false;
+const shutdown = async (sig: string) => {
+  if (stopping) return; stopping = true;
+  console.log(`\n${sig}: saving and stopping`);
+  await engine.stop();
+  process.exit(0);
+};
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+// never die on a stray error: keep the lights going and log it
+process.on('uncaughtException', e => console.error('[engine] uncaught', e));
+process.on('unhandledRejection', e => console.error('[engine] unhandled', e));

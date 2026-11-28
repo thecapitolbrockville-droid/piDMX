@@ -1,0 +1,24 @@
+{
+  "name": "pidmx",
+  "private": true,
+  "version": "0.1.0",
+  "description": "piDMX: universal DMX lighting controller (Pi or PC engine, web setup UI, phone remote, 3D visualizer)",
+  "workspaces": ["packages/core", "packages/engine", "packages/web"],
+  "scripts": {
+    "build": "npm run build -w @pidmx/web && npm run build -w @pidmx/engine",
+    "dev": "npm run build -w @pidmx/web && npm run start -w @pidmx/engine -- --output sim",
+    "start": "node packages/engine/dist/engine.js",
+    "typecheck": "tsc -p packages/core && tsc -p packages/engine && tsc -p packages/web",
+    "test": "vitest run",
+    "port-stage": "node tools/port-stage-builder.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "vitest": "^2.1.8"
+  },
+  "engines": { "node": ">=20" }
+}
