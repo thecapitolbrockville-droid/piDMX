@@ -4,6 +4,7 @@ import '../style.css';
 import { h, mount } from '../ui.js';
 import { fixturesTab } from './fixtures.js';
 import { chasesTab, groupsTab, phoneTab } from './groups.js';
+import { cueKey, cuesTab, updateCuesLive } from './cues.js';
 import { outputsTab, showTab, updateMonitor, updateStatus } from './outputs.js';
 import { patchTab } from './patch.js';
 import { programTab, updateProgramLive } from './program.js';
@@ -15,6 +16,7 @@ const TABS: { id: string; label: string; render: () => Node }[] = [
   { id: 'patch', label: 'Patch', render: patchTab },
   { id: 'groups', label: 'Groups', render: groupsTab },
   { id: 'chases', label: 'Chases', render: chasesTab },
+  { id: 'cues', label: 'Cue lists', render: cuesTab },
   { id: 'phone', label: 'Phone screen', render: phoneTab },
   { id: 'fixtures', label: 'Fixtures', render: fixturesTab },
   { id: 'wizard', label: 'What is this light?', render: wizardTab },
@@ -55,6 +57,7 @@ function topbar() {
 function onLive() {
   if (!pageEl) return;
   updateProgramLive(pageEl);
+  if (tabId() === 'cues') updateCuesLive(pageEl);
   const bo = document.getElementById('topBo'); if (bo) bo.className = client.live?.blackout ? 'stop' : '';
 }
 
@@ -66,4 +69,6 @@ client.on('info', () => { if (pageEl && tabId() === 'outputs') updateStatus(page
 client.on('dmx', () => { if (pageEl && tabId() === 'outputs') updateMonitor(pageEl); });
 client.on('wizard', () => { if (pageEl && tabId() === 'wizard') updateWizard(pageEl); });
 window.addEventListener('hashchange', render);
+setInterval(() => { if (pageEl && tabId() === 'cues') updateCuesLive(pageEl); }, 250);   // fade bar and auto-GO countdown
+window.addEventListener('keydown', e => { if (tabId() === 'cues') cueKey(e); });
 render();

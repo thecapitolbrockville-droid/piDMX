@@ -14,6 +14,8 @@ export class EngineClient {
   needPin = false;
   /** engine clock minus ours, for fades shown on screen */
   clockOffset = 0;
+  /** The engine's clock (ms), for fade bars and countdowns. */
+  engineNow() { return Date.now() + this.clockOffset; }
   private ws: WebSocket | null = null;
   private nextId = 1;
   private pending = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>();

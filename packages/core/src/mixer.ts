@@ -8,7 +8,7 @@
 import { colorToChannelValues, isColor } from './color.js';
 import { ProfileRegistry } from './profiles.js';
 import { diffusionChannel, diffusionToDmx } from './diffusion.js';
-import type { ActiveScene, ChannelDef, ChannelType, LiveState, PatchedFixture, RunningChase, Scene, Show } from './types.js';
+import type { ActiveScene, ChannelDef, ChannelType, LiveState, PatchedFixture, RunningChase, RunningCueList, Scene, Show } from './types.js';
 
 export interface FixtureLayout {
   fixture: PatchedFixture;
@@ -27,7 +27,7 @@ const HTP_TYPES: ReadonlySet<ChannelType> = new Set(['intensity']);
 const BLACKOUT_TYPES = (t: ChannelType) => t === 'intensity' || isColor(t) || t === 'generic' || t === 'strobe' || t === 'program' || t === 'fog';
 
 export function emptyLive(): LiveState {
-  return { scenes: [], chases: [], master: 1, groupLevels: {}, blackout: false, flashAll: false, groupOverrides: {}, programmer: {}, highlight: [], seqCounter: 0 };
+  return { scenes: [], chases: [], cueLists: [], master: 1, groupLevels: {}, blackout: false, flashAll: false, groupOverrides: {}, programmer: {}, highlight: [], seqCounter: 0 };
 }
 
 export function sceneLevel(s: ActiveScene, scene: Scene | undefined, now: number): number {
@@ -38,6 +38,14 @@ export function sceneLevel(s: ActiveScene, scene: Scene | undefined, now: number
   const from = s.offFrom ?? up;
   if (fadeOut <= 0) return 0;
   return Math.max(0, from * (1 - (now - s.off) / fadeOut));
+}
+
+/** Values part-way from look a to look b (p = 0..1). Channels only in a fade out, channels only in b fade in. */
+function crossfade(a: Map<string, number>, b: Map<string, number>, p: number): Map<string, LayerValue> {
+  const values = new Map<string, LayerValue>();
+  for (const [k, v] of b) { const pv = a.get(k); values.set(k, pv === undefined ? { v, l: p } : { v: pv + (v - pv) * p, l: 1 }); }
+  for (const [k, v] of a) if (!b.has(k)) values.set(k, { v, l: 1 - p });
+  return values;
 }
 
 export class Mixer {
@@ -116,10 +124,16 @@ export class Mixer {
     const p = fade > 0 ? Math.min(1, t / fade) : 1;
     const a = this.sceneMaps.get(chase.steps[prev].sceneId) ?? new Map();
     const b = this.sceneMaps.get(chase.steps[cur].sceneId) ?? new Map();
-    const values = new Map<string, LayerValue>();
-    for (const [k, v] of b) { const pv = a.get(k); values.set(k, pv === undefined ? { v, l: p } : { v: pv + (v - pv) * p, l: 1 }); }
-    for (const [k, v] of a) if (!b.has(k)) values.set(k, { v, l: 1 - p });
-    return { seq: rc.seq, level: 1, values };
+    return { seq: rc.seq, level: 1, values: crossfade(a, b, p) };
+  }
+
+  /** A running cue list: crossfade from the previous cue's look to the current one (or to nothing on release). */
+  private cueLayer(rc: RunningCueList, now: number): Layer | null {
+    const list = this.show.cueLists?.find(l => l.id === rc.id);
+    if (!list) return null;
+    const look = (i: number) => { const id = i >= 0 ? list.cues[i]?.sceneId : undefined; return (id && this.sceneMaps.get(id)) || new Map<string, number>(); };
+    const p = rc.fade > 0 ? Math.min(1, Math.max(0, (now - rc.started) / (rc.fade * 1000))) : 1;
+    return { seq: rc.seq, level: 1, values: crossfade(look(rc.prev), rc.released ? new Map() : look(rc.index), p) };
   }
 
   /** Compute all universes. Returns the frames and the ids of scenes whose fade-out has finished. */
@@ -139,6 +153,7 @@ export class Mixer {
       layers.push({ seq: s.seq, level, values });
     }
     for (const c of live.chases) { const l = this.chaseLayer(c, now); if (l) layers.push(l); }
+    for (const c of live.cueLists ?? []) { const l = this.cueLayer(c, now); if (l) layers.push(l); }
     layers.sort((a, b) => a.seq - b.seq);
 
     const highlight = new Set(live.highlight);
