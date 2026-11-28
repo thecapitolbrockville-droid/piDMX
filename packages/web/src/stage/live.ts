@@ -5,12 +5,13 @@
 
 import { channelValuesToLook, ProfileRegistry, rgbToHex, type ChannelType, type Show } from '@pidmx/core';
 import { EngineClient } from '../client.js';
+import { setModelShow } from './model-hook.js';
 
 interface StageFixture { id: string; name: string; kind: string; universe: number; address: number; channels: number; color: string; intensity: number }
 interface StageApi {
   readonly S: { fixtures: StageFixture[]; name?: string };
   placeFix(f: StageFixture): void; placeAll(): void; dirty(): void; toast(msg: string): void;
-  layoutJSON(): string; loadLayoutText(txt: string): boolean; loadMyVenue?(): void;
+  layoutJSON(): string; loadLayoutText(txt: string): boolean; loadMyVenue?(): void; rebuildFixtures?(): void;
 }
 const st = (window as unknown as { __pidmxStage: StageApi }).__pidmxStage;
 const client = new EngineClient('setup', { dmx: true, fps: 30 });
@@ -114,8 +115,13 @@ function render() {
 }
 
 client.on('status', render);
+let modelKey = '';
 client.on('show', (s: Show) => {
   reg = new ProfileRegistry(s.profiles);
+  // fixture models depend on the patch and the profiles: rebuild them when those change
+  setModelShow(s);
+  const mk = JSON.stringify([s.fixtures.map(f => [f.universe, f.address, f.profileId, f.mode]), s.profiles.map(p => [p.id, p.physical])]);
+  if (mk !== modelKey) { modelKey = mk; st.rebuildFixtures?.(); }
   lastKey.clear();
   // the first time, open the layout stored in the show (it travels with the show between Pi and PC)
   if (!autoLoaded && s.stage) loadFromShow();

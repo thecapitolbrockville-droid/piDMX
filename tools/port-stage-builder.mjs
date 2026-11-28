@@ -21,6 +21,24 @@ let js = html.slice(scriptStart + '<script>'.length, scriptEnd);
 let page = html.slice(0, scriptStart) + html.slice(scriptEnd + '</script>'.length);
 page = page.replace(/<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/three[^"]*"><\/script>\s*/g, '');
 
+// fixture 3D models: let the app pick a model per fixture (packages/web/src/stage/models.ts)
+const PATCHES = [
+  ['const B = BODY[KINDS[f.kind].body || f.kind] || BODY.par;',
+   'const B = (window.__pidmxModelFor && window.__pidmxModelFor(f)) || BODY[KINDS[f.kind].body || f.kind] || BODY.par;'],
+  ["let yoke = null; if (f.kind==='spot'){ yoke = new THREE.Mesh(yokeGeo, M.body); mount.add(yoke); }",
+   "let yoke = null; if (B.yoke || f.kind==='spot'){ yoke = new THREE.Mesh(B.yoke || yokeGeo, M.body); mount.add(yoke); } if (B.yoke) clamp_.visible = false;"],
+  ['const e = {mount, aim, clamp:clamp_, yoke, body, lensMat, beam, beamMat, pool, poolMat, pick};',
+   'const e = {mount, aim, clamp:clamp_, yoke, body, lensMat, beam, beamMat, pool, poolMat, pick, drop: B.drop, yokeY: B.yoke ? 0 : 0.06};'],
+  ["const off = (f.kind==='bar'||f.kind==='strobe') ? 0.14 : 0.26;",
+   "const off = e.drop ?? ((f.kind==='bar'||f.kind==='strobe') ? 0.14 : 0.26);"],
+  ['if (e.yoke){ e.yoke.position.set(0, sgn*0.06, 0);',
+   'if (e.yoke){ e.yoke.position.set(0, sgn*(e.yokeY ?? 0.06), 0);'],
+];
+for (const [from, to] of PATCHES) {
+  if (!js.includes(from)) throw new Error('The prototype changed; update PATCHES in port-stage-builder.mjs for: ' + from.slice(0, 60));
+  js = js.replace(from, to);
+}
+
 // hooks for the live link, placed just before the builder boots
 const bootAt = js.lastIndexOf('boot();');
 if (bootAt < 0) throw new Error('Could not find boot()');
@@ -28,6 +46,7 @@ const hooks = `
 /* ---------- piDMX app hooks (added by tools/port-stage-builder.mjs) ---------- */
 window.__pidmxStage = {
   get S(){ return S; }, KINDS, look, placeFix, placeAll, dirty, toast, layoutJSON, loadLayoutText,
+  rebuildFixtures: () => { for (const f of S.fixtures) buildFix(f); dirty(); },
   loadMyVenue: typeof loadMyVenue === 'function' ? loadMyVenue : undefined,
   fixVisual: id => fixMap.get(id),
 };

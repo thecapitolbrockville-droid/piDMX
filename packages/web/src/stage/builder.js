@@ -1,4 +1,4 @@
-// Generated from stage-builder_v23.html by tools/port-stage-builder.mjs. Do not edit by hand:
+// Generated from stage-builder_v24.html by tools/port-stage-builder.mjs. Do not edit by hand:
 // change the prototype, then run "npm run port-stage -- <file>".
 /* eslint-disable */
 // @ts-nocheck
@@ -69,7 +69,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure
 renderer.setClearColor(0x000000);
 view.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 400);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.2, 300);   // near plane not too close: phones often have a coarse depth buffer, and a tiny near value makes flat things flicker
 const orbit = new THREE.OrbitControls(camera, renderer.domElement);
 orbit.enableDamping = true; orbit.dampingFactor = 0.12; orbit.maxPolarAngle = Math.PI*0.499;
 orbit.screenSpacePanning = true;
@@ -365,7 +365,9 @@ function buildObj(o){
     const geo = new THREE.BoxGeometry(w, h, d); geo.translate(0, h/2, 0); if (MATS[sk] && MATS[sk].tile) worldUV(geo, MATS[sk].tile);
     let mat = surfMat(sk, o.type==='box' ? o.p.color : '#2a2d33');
     if (o.type==='wall' && o.p.mat2 && o.p.mat2 !== sk) mat = [mat, mat, mat, mat, mat, surfMat(o.p.mat2, '#2a2d33')];   // faces: +x -x +y -y +z -z
-    const m = new THREE.Mesh(geo, mat); g.add(m); pick = m;
+    // very thin things lying on the floor (mats, tape lines) sit almost exactly on it; nudge them forward in depth so they don't flicker
+    if (o.type==='box' && h < 0.03 && !(o.pos.y > 0.01)) mat = (Array.isArray(mat) ? mat : [mat]).map(x => { const c = x.clone(); c.polygonOffset = true; c.polygonOffsetFactor = -1; c.polygonOffsetUnits = -4; return c; });
+    const m = new THREE.Mesh(geo, Array.isArray(mat) && mat.length === 1 ? mat[0] : mat); g.add(m); pick = m;
     g.position.set(o.pos.x, o.type==='box' ? (o.pos.y||0) : 0, o.pos.z);
   }
   g.rotation.y = o.rotY;
@@ -402,18 +404,18 @@ function buildFix(f){
   const mount = new THREE.Group();
   const clamp_ = new THREE.Mesh(clampGeo, M.stand); mount.add(clamp_);
   const aim = new THREE.Group(); aim.rotation.order = 'YXZ'; mount.add(aim);
-  const B = BODY[KINDS[f.kind].body || f.kind] || BODY.par;
+  const B = (window.__pidmxModelFor && window.__pidmxModelFor(f)) || BODY[KINDS[f.kind].body || f.kind] || BODY.par;
   const body = new THREE.Mesh(B.body, M.body); aim.add(body);
   const lensMat = new THREE.MeshBasicMaterial({color:0xffffff}); const lens = new THREE.Mesh(B.lens, lensMat); aim.add(lens);
-  let yoke = null; if (f.kind==='spot'){ yoke = new THREE.Mesh(yokeGeo, M.body); mount.add(yoke); }
+  let yoke = null; if (B.yoke || f.kind==='spot'){ yoke = new THREE.Mesh(B.yoke || yokeGeo, M.body); mount.add(yoke); } if (B.yoke) clamp_.visible = false;
   const beamMat = new THREE.ShaderMaterial({uniforms:{color:{value:new THREE.Color()}, opacity:{value:.5}}, vertexShader:beamShader.vertexShader, fragmentShader:beamShader.fragmentShader, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide});
   const beam = new THREE.Mesh(beamGeo, beamMat); beam.renderOrder = 2; aim.add(beam);
   const pick = new THREE.Mesh(pickFixGeo, M.pick); aim.add(pick);
   pick.userData.ref = {t:'fix', id:f.id}; body.userData.ref = {t:'fix', id:f.id};
-  const poolMat = new THREE.MeshBasicMaterial({map:poolTex, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, polygonOffset:true, polygonOffsetFactor:-2});
+  const poolMat = new THREE.MeshBasicMaterial({map:poolTex, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-8});   // units = depth-buffer steps, so this works whatever the phone's depth precision
   const pool = new THREE.Mesh(poolGeo, poolMat); pool.renderOrder = 1; poolGroup.add(pool);
   fixGroup.add(mount);
-  const e = {mount, aim, clamp:clamp_, yoke, body, lensMat, beam, beamMat, pool, poolMat, pick};
+  const e = {mount, aim, clamp:clamp_, yoke, body, lensMat, beam, beamMat, pool, poolMat, pick, drop: B.drop, yokeY: B.yoke ? 0 : 0.06};
   fixMap.set(f.id, e);
   placeFix(f);
 }
@@ -440,12 +442,12 @@ function dirFromPanTilt(parentYaw, pan, tilt){
 function placeFix(f){
   const e = fixMap.get(f.id); if (!e) return;
   const fr = fixFrame(f);
-  const off = (f.kind==='bar'||f.kind==='strobe') ? 0.14 : 0.26;
+  const off = e.drop ?? ((f.kind==='bar'||f.kind==='strobe') ? 0.14 : 0.26);
   const sgn = fr.down ? -1 : 1;
   e.mount.position.copy(fr.p);
   e.clamp.scale.set(1, off, 1); e.clamp.position.set(0, sgn*off/2, 0);
   e.aim.position.set(0, sgn*off, 0);
-  if (e.yoke){ e.yoke.position.set(0, sgn*0.06, 0); e.yoke.rotation.y = fr.yaw - rad(f.pan); }
+  if (e.yoke){ e.yoke.position.set(0, sgn*(e.yokeY ?? 0.06), 0); e.yoke.rotation.y = fr.yaw - rad(f.pan); }
   e.aim.rotation.set(-rad(f.tilt), fr.yaw - rad(f.pan), 0);
   // beam length: first hit on the room surfaces
   const origin = e.aim.getWorldPosition(new THREE.Vector3());
@@ -1373,6 +1375,7 @@ function boot(){
 /* ---------- piDMX app hooks (added by tools/port-stage-builder.mjs) ---------- */
 window.__pidmxStage = {
   get S(){ return S; }, KINDS, look, placeFix, placeAll, dirty, toast, layoutJSON, loadLayoutText,
+  rebuildFixtures: () => { for (const f of S.fixtures) buildFix(f); dirty(); },
   loadMyVenue: typeof loadMyVenue === 'function' ? loadMyVenue : undefined,
   fixVisual: id => fixMap.get(id),
 };
