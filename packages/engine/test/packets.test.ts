@@ -38,3 +38,18 @@ describe('DMX output packets', () => {
     expect(p.length).toBe(518);
   });
 });
+
+import { EnttecReader, enttecMessage, parseSerial, parseWidgetParams } from '../src/outputs/enttec.js';
+describe('ENTTEC Pro replies', () => {
+  it('reads widget parameters and serial number, even split across chunks', () => {
+    const r = new EnttecReader();
+    const params = enttecMessage(3, new Uint8Array([44, 1, 9, 1, 40]));
+    const serial = enttecMessage(10, new Uint8Array([0x78, 0x56, 0x34, 0x02]));
+    const all = Buffer.concat([Buffer.from([1, 2]), params, serial]);
+    const a = r.push(all.subarray(0, 6)), b = r.push(all.subarray(6));
+    const msgs = [...a, ...b];
+    expect(msgs.map(m => m.label)).toEqual([3, 10]);
+    expect(parseWidgetParams(msgs[0].data)).toEqual({ firmware: '1.44', breakUs: 96, mabUs: 11, rate: 40 });
+    expect(parseSerial(msgs[1].data)).toBe('2345678');
+  });
+});

@@ -1,7 +1,7 @@
 {
   "name": "pidmx",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "piDMX: universal DMX lighting controller (Pi or PC engine, web setup UI, phone remote, 3D visualizer)",
   "workspaces": ["packages/core", "packages/engine", "packages/web"],
   "scripts": {

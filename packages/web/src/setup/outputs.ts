@@ -1,6 +1,6 @@
 // Outputs (USB-DMX / Art-Net / sACN / simulated), the live DMX monitor, and show file tools.
 
-import { pad3, type OutputConfig, type UniverseConfig } from '@pidmx/core';
+import { obeyButton, pad3, type OutputConfig, type UniverseConfig } from '@pidmx/core';
 import { download, h, modal, pickFile, toast } from '../ui.js';
 import { field } from './patch.js';
 import { client, refresh, run, setShow, show } from './state.js';
@@ -16,7 +16,8 @@ export function outputsTab(): Node {
         h('p', { class: 'muted' }, 'Where the DMX goes. "Simulated" needs no hardware: the 3D view and monitor show what the lights would get. You can send one universe to several outputs at once.'),
         s.universes.map(u => universeCard(u)),
         h('div', null, h('button', { onclick: () => setShow('universes', [...s.universes, { id: Math.max(0, ...s.universes.map(x => x.id)) + 1, name: `Universe ${s.universes.length + 1}`, outputs: [{ type: 'sim' }], enabled: true }]) }, '+ Universe'))),
-      h('div', { class: 'card col' }, h('h3', null, 'Status'), h('div', { id: 'outStatus' }, statusRows()))),
+      h('div', { class: 'card col' }, h('h3', null, 'Status'), h('div', { id: 'outStatus' }, statusRows())),
+      walkCard()),
     h('div', { class: 'col' },
       h('div', { class: 'card col' },
         h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'DMX monitor'),
@@ -56,6 +57,33 @@ function defaults(t: OutputConfig['type'], u: number): OutputConfig {
     case 'none': return { type: 'none' };
     default: return { type: 'sim' };
   }
+}
+
+// ---------- "Check every light": light each patched fixture in turn (first day with the interface) ----------
+let walk: { i: number; timer?: number; auto: boolean } | null = null;
+const walkList = () => [...show().fixtures].sort((a, b) => a.universe - b.universe || a.address - b.address);
+function walkGo(i: number) {
+  const list = walkList();
+  if (!walk || !list.length) return;
+  walk.i = (i + list.length) % list.length;
+  client.fire({ op: 'highlight', fixtureIds: [list[walk.i].id] });
+  clearTimeout(walk.timer);
+  if (walk.auto) walk.timer = window.setTimeout(() => walkGo(walk!.i + 1), 2500);
+  refresh();
+}
+function walkStop() { if (walk) clearTimeout(walk.timer); walk = null; client.fire({ op: 'highlight', fixtureIds: [] }); refresh(); }
+function walkCard() {
+  const list = walkList();
+  if (!walk) return h('div', { class: 'card col' }, h('h3', null, 'Check every light'),
+    h('p', { class: 'muted' }, 'Lights each patched fixture at full white, one at a time, and shows which one should be on. If the wrong light comes on, its address on the light (or in the Patch) is wrong.'),
+    h('div', { class: 'row' }, h('button', { class: 'primary', disabled: !list.length, onclick: () => { walk = { i: 0, auto: false }; walkGo(0); } }, 'Start, step by step'),
+      h('button', { disabled: !list.length, onclick: () => { walk = { i: 0, auto: true }; walkGo(0); } }, 'Start, automatic')));
+  const f = list[walk.i];
+  return h('div', { class: 'card col', style: 'border-color:var(--accent)' }, h('h3', null, `Checking light ${walk.i + 1} of ${list.length}`),
+    h('div', { class: 'bigval', style: 'font-size:28px' }, f.name),
+    h('p', { class: 'mono', style: 'color:var(--measure)' }, `d${pad3(f.address)}${f.universe > 1 ? ` universe ${f.universe}` : ''} · Obey 70 button ${obeyButton(f.address)}`),
+    h('div', { class: 'row' }, h('button', { onclick: () => walkGo(walk!.i - 1) }, 'Back'), h('button', { class: 'primary', onclick: () => walkGo(walk!.i + 1) }, 'Next'),
+      h('button', { onclick: () => { walk!.auto = !walk!.auto; walkGo(walk!.i); } }, walk.auto ? 'Pause' : 'Automatic'), h('button', { class: 'danger', onclick: walkStop }, 'Stop')));
 }
 
 function statusRows() {
