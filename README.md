@@ -35,6 +35,8 @@ You can send one universe to several outputs at once (`--output sim,artnet:192.1
 
 To run the venue from piDMX, the DMX cable that now comes out of the Obey 70 goes into the USB-DMX interface (or Art-Net node) instead. Your lights keep their current addresses: the patch matches Curt's sheet, and the Patch screen shows the Obey 70 button for every address (for example `d129` = `5A ch 1`).
 
+When the interface arrives, follow [docs/FIRST-DAY-WITH-THE-INTERFACE.md](docs/FIRST-DAY-WITH-THE-INTERFACE.md). piDMX asks the interface for its serial number and firmware to confirm it's a real Pro-style box, and **Outputs & monitor > Check every light** lights each patched fixture in turn so you can confirm every address.
+
 ## On the Raspberry Pi
 
 ```bash
@@ -59,7 +61,8 @@ Logs: `journalctl -u pidmx -f`. Show data lives in `/var/lib/pidmx` (with the la
 - **Engine:** HTP/LTP mixing (brightest wins for intensity, latest wins for colour), fades, scenes (toggle, flash, exclusive banks), chases (forward/reverse/bounce/random, BPM, tap tempo), grand master, group faders, blackout, flash-all, identify, a "virtual dimmer" for 3-channel lights with no dimmer channel, and an engine-made strobe for cheap lights.
 - **Setup (PC):** Program & scenes (pick lights or groups, colour and level, channel sliders with range names, record and update scenes), Patch (add lights, auto-address, 512-cell address map, overlap warnings with "Move to next free address", Find, printable patch sheet with Obey 70 buttons), Groups, Chases, Phone screen layout (pages, buttons, faders, live-colour groups, PIN), Fixtures, the "What is this light?" wizard, Outputs & DMX monitor (with raw channel test), and Show file (download, open, start over).
 - **Phone (Play):** big scene buttons, faders, live colour/level/strobe per group, Blackout, Flash All (hold), Clear Live, optional PIN, Add to Home Screen. No setup on the phone, except that while the "What is this light?" wizard runs, the phone shows its answer buttons and STOP so you can stand next to the light.
-- **3D:** the Stage Builder, ported in and driven live by the engine. Curt's measured venue loads into the show the first time and travels with the show file.
+- **3D:** the Stage Builder, ported in and driven live by the engine. Every light gets a 3D model picked from its type, size, channels and name (LED flat par, par can, 12-LED wall light, LED bar, moving head spot and wash, strobe, fogger, scanner, party effect). The models are tiny, built in code, and shared between copies; see them all at `/models.html`. Curt's measured venue loads into the show the first time and travels with the show file.
+- **Beam softness:** set how harsh each light's beam is, from Hard (crisp spot) through Medium and Soft to Frost (soft, even wash), per light, for a whole group, or in the 3D view. The 3D beams, haze and light pools follow it. On lights with a real frost or zoom channel it's sent to the light too (and can be recorded into scenes); on others it's a 3D setting, to match a frost gel or diffuser.
 - **Fixtures:** built-in generic RGB/RGBW/dimmer/36-LED mini flat par profiles; an offline copy of the whole Open Fixture Library (666 lights from 138 makers, searchable with no internet; MIT licence in `packages/engine/library/OFL-LICENSE.txt`), plus import by key online or from a JSON file; profile editor (channel order, types, ranges, modes) with OFL-style export; the wizard, which learns an unknown light channel by channel (with a STOP button and Space key, reset-channel locking, range mapping, and re-testing of "dead" channels once the light is open).
 
 ## Not done yet

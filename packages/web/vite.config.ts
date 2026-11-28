@@ -12,6 +12,7 @@ export default defineConfig({
         setup: resolve(__dirname, 'index.html'),
         play: resolve(__dirname, 'play.html'),
         stage: resolve(__dirname, 'stage.html'),
+        models: resolve(__dirname, 'models.html'),
       },
     },
   },

@@ -12,7 +12,7 @@ import { Store } from './store.js';
 import { listSerialPorts } from './outputs/enttec.js';
 import { FixtureLibrary } from './library.js';
 
-export const VERSION = '0.1.2';
+export const VERSION = '0.2.0';
 const MAX_UNIVERSES = 16;
 
 export interface EngineOptions {

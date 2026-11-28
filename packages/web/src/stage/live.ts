@@ -3,14 +3,15 @@
 // (after scenes, faders, blackout) and turns them back into colour and brightness per fixture,
 // so it shows exactly what the real lights are getting.
 
-import { channelValuesToLook, ProfileRegistry, rgbToHex, type ChannelType, type Show } from '@pidmx/core';
+import { channelValuesToLook, clampDiffusion, liveDiffusion, ProfileRegistry, rgbToHex, type ChannelType, type PatchedFixture, type Show } from '@pidmx/core';
 import { EngineClient } from '../client.js';
+import { setModelShow } from './model-hook.js';
 
-interface StageFixture { id: string; name: string; kind: string; universe: number; address: number; channels: number; color: string; intensity: number }
+interface StageFixture { id: string; name: string; kind: string; universe: number; address: number; channels: number; color: string; intensity: number; diffusion?: number; diffusionLink?: string | null }
 interface StageApi {
   readonly S: { fixtures: StageFixture[]; name?: string };
   placeFix(f: StageFixture): void; placeAll(): void; dirty(): void; toast(msg: string): void;
-  layoutJSON(): string; loadLayoutText(txt: string): boolean; loadMyVenue?(): void;
+  layoutJSON(): string; loadLayoutText(txt: string): boolean; loadMyVenue?(): void; rebuildFixtures?(): void;
 }
 const st = (window as unknown as { __pidmxStage: StageApi }).__pidmxStage;
 const client = new EngineClient('setup', { dmx: true, fps: 30 });
@@ -27,8 +28,11 @@ const GENERIC: Record<number, ChannelType[]> = {
   7: ['intensity', 'red', 'green', 'blue', 'strobe', 'program', 'speed'], 8: ['intensity', 'red', 'green', 'blue', 'strobe', 'program', 'speed', 'sound'],
 };
 
+const patchedFor = (show: Show | null, f: StageFixture): PatchedFixture | undefined =>
+  show?.fixtures.find(x => x.universe === (f.universe || 1) && x.address === f.address);
+
 function channelTypes(show: Show | null, f: StageFixture): ChannelType[] {
-  const pf = show?.fixtures.find(x => x.universe === (f.universe || 1) && x.address === f.address);
+  const pf = patchedFor(show, f);
   if (pf && reg) {
     const p = reg.get(pf.profileId), m = p?.modes.find(x => x.name === pf.mode);
     if (p && m) return m.channels.map(c => (c ? p.channels[c]?.type ?? 'generic' : 'unused'));
@@ -48,12 +52,16 @@ function applyFrames() {
     if (!originals.has(f.id)) originals.set(f.id, { color: f.color, intensity: f.intensity });
     const types = channelTypes(client.show, f);
     const values = types.map((type, i) => ({ type, value: frame[f.address - 1 + i] ?? 0 }));
-    const key = values.map(v => v.value).join(',');
+    // beam softness: from the light's frost/zoom channel when it has one, else its setting in the patch
+    const pf = patchedFor(client.show, f);
+    const dif = pf && reg ? liveDiffusion(pf, reg.get(pf.profileId), frame) : null;
+    const key = values.map(v => v.value).join(',') + '|' + (dif ? dif.value : '');
     if (lastKey.get(f.id) === key) continue;
     lastKey.set(f.id, key);
     const look = channelValuesToLook(values);
     f.color = rgbToHex(look.color);
     f.intensity = Math.round(look.intensity * 100);
+    if (dif) { f.diffusion = dif.value; f.diffusionLink = dif.linked; }
     st.placeFix(f);
     changed = true;
   }
@@ -114,8 +122,13 @@ function render() {
 }
 
 client.on('status', render);
+let modelKey = '';
 client.on('show', (s: Show) => {
   reg = new ProfileRegistry(s.profiles);
+  // fixture models depend on the patch and the profiles: rebuild them when those change
+  setModelShow(s);
+  const mk = JSON.stringify([s.fixtures.map(f => [f.universe, f.address, f.profileId, f.mode]), s.profiles.map(p => [p.id, p.physical])]);
+  if (mk !== modelKey) { modelKey = mk; st.rebuildFixtures?.(); }
   lastKey.clear();
   // the first time, open the layout stored in the show (it travels with the show between Pi and PC)
   if (!autoLoaded && s.stage) loadFromShow();
@@ -127,6 +140,16 @@ client.on('show', (s: Show) => {
   autoLoaded = true;
   applyFrames();
 });
+// the 3D panel's "Beam softness" edits the lights in the show, so it reaches the real light (frost/zoom) and every screen
+(window as unknown as { __pidmxSetDiffusion: (list: StageFixture[], v: number) => void }).__pidmxSetDiffusion = (list, v) => {
+  const show = client.show;
+  if (!show) return;
+  const ids = new Set(list.map(f => patchedFor(show, f)?.id).filter(Boolean));
+  if (!ids.size) return;
+  const fixtures = show.fixtures.map(x => (ids.has(x.id) ? { ...x, diffusion: clampDiffusion(v) } : x));
+  client.cmd({ op: 'show.set', key: 'fixtures', value: fixtures }).catch(e => st.toast((e as Error).message));
+};
+
 let pending = false;
 client.on('dmx', () => { if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; applyFrames(); }); });
 render();

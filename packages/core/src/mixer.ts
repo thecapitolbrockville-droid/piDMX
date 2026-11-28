@@ -7,6 +7,7 @@
 
 import { colorToChannelValues, isColor } from './color.js';
 import { ProfileRegistry } from './profiles.js';
+import { diffusionChannel, diffusionToDmx } from './diffusion.js';
 import type { ActiveScene, ChannelDef, ChannelType, LiveState, PatchedFixture, RunningChase, Scene, Show } from './types.js';
 
 export interface FixtureLayout {
@@ -65,6 +66,11 @@ export class Mixer {
         if (index < 0 || index > 511) return;
         channels.push({ name, def, index });
       });
+      // a softness setting on a light with a real frost/zoom channel becomes that channel's resting value
+      if (f.diffusion !== undefined) {
+        const dc = diffusionChannel(channels);
+        if (dc) dc.def = { ...dc.def, default: diffusionToDmx(f.diffusion) };
+      }
       const layout = { fixture: f, universe: f.universe, channels, hasDimmer: channels.some(c => c.def.type === 'intensity'), groups: groupsOf.get(f.id) ?? [] };
       this.layouts.push(layout);
       this.byId.set(f.id, layout);
