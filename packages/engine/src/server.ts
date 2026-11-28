@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
-import { b64, normalizeShow, SETUP_ONLY, WIZARD_PHONE_OPS, type ClientMessage, type ClientRole, type ServerMessage, type Show } from '@pidmx/core';
+import { b64, normalizeShow, parseGameEvent, SETUP_ONLY, WIZARD_PHONE_OPS, type ClientMessage, type ClientRole, type GameLogEntry, type ServerMessage, type Show } from '@pidmx/core';
 import type { Engine } from './engine.js';
 
 const TYPES: Record<string, string> = {
@@ -18,15 +18,15 @@ interface Client { ws: WebSocket; role: ClientRole; authed: boolean; dmx: boolea
 export function startServer(engine: Engine, opts: { port: number; webDir: string; host?: string }) {
   const clients = new Set<Client>();
 
-  const publicShow = (s: Show): Show => ({ ...s, phone: { ...s.phone, pin: undefined } });
+  const publicShow = (s: Show): Show => ({ ...s, phone: { ...s.phone, pin: undefined }, game: { ...s.game, key: undefined } });
   const send = (c: Client, m: ServerMessage) => { if (c.ws.readyState === WebSocket.OPEN) c.ws.send(JSON.stringify(m)); };
   const broadcast = (m: ServerMessage, filter: (c: Client) => boolean = () => true) => {
     const text = JSON.stringify(m);
-    for (const c of clients) if (c.authed && filter(c) && c.ws.readyState === WebSocket.OPEN) c.ws.send(text);
+    for (const c of clients) if (c.authed && c.role !== 'game' && filter(c) && c.ws.readyState === WebSocket.OPEN) c.ws.send(text);
   };
 
   engine.on('show', (s: Show) => {
-    // the setup PC sees everything (including the phone PIN); phones and the 3D view never get the PIN
+    // the setup PC sees everything (including the phone PIN and event key); phones and the 3D view never get them
     broadcast({ t: 'show', show: s }, c => c.role === 'setup');
     broadcast({ t: 'show', show: publicShow(s) }, c => c.role !== 'setup');
   });
@@ -38,6 +38,27 @@ export function startServer(engine: Engine, opts: { port: number; webDir: string
   });
   engine.on('wizard', w => broadcast({ t: 'wizard', wizard: w }));
   engine.on('updateStatus', async () => { const info = await engine.info(); broadcast({ t: 'info', info }, c => c.role === 'setup'); });
+  engine.on('gameEvent', (entry: GameLogEntry) => broadcast({ t: 'gameEvent', entry }, c => c.role === 'setup'));
+
+  // ---- game events from scoring / booking systems ----
+  // At most 40 events a second in a burst, 20 a second steady: a runaway script can't flood the lights.
+  let bucket = 40, bucketAt = Date.now();
+  const allowEvent = () => {
+    const now = Date.now(); bucket = Math.min(40, bucket + ((now - bucketAt) / 1000) * 20); bucketAt = now;
+    if (bucket < 1) return false; bucket -= 1; return true;
+  };
+  const keyOk = (given: unknown) => { const k = engine.show.game.key; return !k || given === k; };
+  /** Fire one or more events. Throws with a plain-language message when refused. */
+  const fireEvents = (input: unknown, source: string, key: unknown): GameLogEntry[] => {
+    if (!keyOk(key)) throw Object.assign(new Error('Wrong or missing event key. Send it as the X-Pidmx-Key header, "key" in the JSON, or ?key= in the address.'), { status: 401 });
+    const list = Array.isArray(input) ? input : [input];
+    if (list.length > 50) throw new Error('Send at most 50 events at once.');
+    const events = list.map(e => parseGameEvent(e, source));
+    return events.map(ev => {
+      if (!allowEvent()) return { at: Date.now(), event: ev, did: [], note: 'Too many events at once: this one was skipped.' };
+      return engine.gameEvent(ev);
+    });
+  };
   setInterval(async () => { const info = await engine.info(); broadcast({ t: 'info', info }, c => c.role === 'setup'); }, 2000);
   // wizard needs the live value readout
   setInterval(() => { if (engine.wizard) broadcast({ t: 'wizard', wizard: engine.wizardView() }); }, 250);
@@ -61,6 +82,33 @@ export function startServer(engine: Engine, opts: { port: number; webDir: string
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     try {
+      if (url.pathname === '/api/events' || url.pathname === '/api/event') {
+        // any web page on the venue network (a lane TV, a scoring tablet) may send events
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Pidmx-Key');
+        res.setHeader('Access-Control-Allow-Private-Network', 'true');
+        if (req.method === 'OPTIONS') { res.statusCode = 204; return res.end(); }
+        const headerKey = req.headers['x-pidmx-key'] ?? url.searchParams.get('key') ?? undefined;
+        if (req.method === 'POST') {
+          const body = await readBody(req, 64 * 1024);
+          let data: any;
+          try { data = JSON.parse(body || '{}'); } catch { throw new Error('The body must be JSON, like {"type":"bullseye","lane":3}.'); }
+          const key = headerKey ?? (Array.isArray(data) ? undefined : data?.key);
+          const items = Array.isArray(data) ? data : Array.isArray(data?.events) ? data.events : data;
+          const did = fireEvents(items, 'http', key);
+          return json(res, { ok: true, results: did });
+        }
+        // GET /api/event?type=bullseye&lane=3 fires one (easy to test from a browser);
+        // GET /api/events with no type lists the recent log
+        if (url.searchParams.get('type')) {
+          const ev = Object.fromEntries(url.searchParams);
+          const did = fireEvents(ev, 'http', headerKey);
+          return json(res, { ok: true, results: did });
+        }
+        if (!keyOk(headerKey)) { res.statusCode = 401; return json(res, { ok: false, error: 'Wrong or missing event key.' }); }
+        return json(res, { ok: true, enabled: engine.show.game.enabled, lanes: engine.show.game.lanes.map(l => l.lane), log: engine.gameLog.slice(-30) });
+      }
       if (url.pathname === '/api/health') return json(res, { ok: true, ...(await engine.info()) });
       if (url.pathname === '/api/ports') return json(res, (await engine.info(true)).serialPorts);
       if (url.pathname === '/api/show' && req.method === 'GET') {
@@ -77,7 +125,7 @@ export function startServer(engine: Engine, opts: { port: number; webDir: string
       if (url.pathname === '/api/dmx') return json(res, Object.fromEntries([...engine.frames].map(([u, f]) => [u, Array.from(f)])));
       return serveStatic(opts.webDir, url.pathname, req, res);
     } catch (e) {
-      res.statusCode = 400;
+      res.statusCode = (e as { status?: number }).status ?? 400;
       return json(res, { ok: false, error: (e as Error).message });
     }
   });
@@ -96,19 +144,32 @@ export function startServer(engine: Engine, opts: { port: number; webDir: string
       try { m = JSON.parse(String(raw)); } catch { return; }
       if (m.t === 'ping') return send(c, { t: 'pong', ts: m.ts, now: Date.now() });
       if (m.t === 'hello') {
-        c.role = m.role === 'setup' || m.role === 'viz' ? m.role : 'play';
-        c.dmx = !!m.dmx; c.fps = Math.max(1, Math.min(44, m.fps ?? 30));
+        c.role = m.role === 'setup' || m.role === 'viz' || m.role === 'game' ? m.role : 'play';
+        c.dmx = c.role !== 'game' && !!m.dmx; c.fps = Math.max(1, Math.min(44, m.fps ?? 30));
         const pin = engine.show.phone.pin;
-        c.authed = c.role !== 'play' || !pin || m.pin === pin;
+        c.authed = c.role === 'game' ? keyOk(m.key) : c.role !== 'play' || !pin || m.pin === pin;
+        if (c.role === 'game') {
+          // a scoring system only gets a welcome and its acks, never the show
+          send(c, { t: 'welcome', role: c.role, needPin: false, ok: c.authed, info: { version: (await engine.info()).version, host: '', uptime: 0, fps: 0, outputs: [], dataDir: '' } });
+          return;
+        }
         send(c, { t: 'welcome', role: c.role, needPin: !!pin && c.role === 'play', ok: c.authed, info: await engine.info(c.role === 'setup') });
         if (!c.authed) return;
+        if (c.role === 'setup') send(c, { t: 'gameLog', log: engine.gameLog });
         send(c, { t: 'show', show: c.role === 'setup' ? engine.show : publicShow(engine.show) });
         send(c, { t: 'live', live: engine.live, now: Date.now() });
         send(c, { t: 'wizard', wizard: engine.wizardView() });
         c.sent.clear();
         return;
       }
+      if (m.t === 'event') {
+        if (!c.authed || (c.role !== 'game' && c.role !== 'setup')) return send(c, { t: 'ack', id: m.id, ok: false, error: c.authed ? 'Connect with role "game" to send events.' : 'Wrong or missing event key.' });
+        try { send(c, { t: 'ack', id: m.id, ok: true, result: fireEvents(m.event, 'websocket', engine.show.game.key) }); }
+        catch (e) { send(c, { t: 'ack', id: m.id, ok: false, error: (e as Error).message }); }
+        return;
+      }
       if (m.t === 'cmd') {
+        if (c.role === 'game') return send(c, { t: 'ack', id: m.id, ok: false, error: 'A game connection can only send events.' });
         if (!c.authed) return send(c, { t: 'ack', id: m.id, ok: false, error: 'PIN needed' });
         const op = m.cmd?.op;
         // phones and the 3D view can run the show; only the PC setup screen can change it

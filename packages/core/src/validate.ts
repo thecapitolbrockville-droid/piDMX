@@ -2,6 +2,7 @@
 
 import { emptyShow } from './venue.js';
 import { clampDiffusion } from './diffusion.js';
+import { defaultGameConfig, normalizeGame } from './game.js';
 import type { Show } from './types.js';
 
 const arr = <T>(v: unknown, fallback: T[] = []): T[] => (Array.isArray(v) ? (v as T[]) : fallback);
@@ -36,9 +37,12 @@ export function normalizeShow(input: unknown): Show {
     })),
     phone: o.phone && typeof o.phone === 'object' ? { pages: arr((o.phone as any).pages, base.phone.pages), liveGroups: arr((o.phone as any).liveGroups), pin: (o.phone as any).pin || undefined } : base.phone,
     stage: o.stage,
+    game: normalizeGame((o as any).game),
     settings: { ...base.settings, ...(o.settings ?? {}) },
   };
   show.settings.fps = Math.max(10, Math.min(44, Number(show.settings.fps) || 40));
   if (!show.universes.length) show.universes = base.universes;
+  // shows saved before game lighting existed: find the lanes in the patch and start with the suggested rules
+  if (!(o as any).game) show.game = defaultGameConfig(show);
   return show;
 }
