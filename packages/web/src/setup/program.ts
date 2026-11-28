@@ -4,6 +4,7 @@ import { colorToChannelValues, rgbToHex, type Scene } from '@pidmx/core';
 import { h, modal, uid } from '../ui.js';
 import { field } from './patch.js';
 import { client, refresh, registry, run, selection, setShow, show } from './state.js';
+import { softnessControl } from './softness.js';
 
 const QUICK = ['#ffffff', '#ffd9a0', '#ff1a10', '#ff7a00', '#ffe000', '#00ff40', '#00e0ff', '#1f4dff', '#7a00ff', '#ff00c8'];
 
@@ -72,6 +73,7 @@ function programmerCard() {
     h('div', { class: 'row' }, h('span', { class: 'muted', style: 'width:70px' }, 'Colour'),
       h('input', { type: 'color', value: curColor, oninput: (e: Event) => setColor((e.target as HTMLInputElement).value) }),
       QUICK.map(c => h('button', { style: `background:${c};width:28px;height:28px;padding:0`, 'aria-label': c, onclick: () => setColor(c) }))),
+    softnessControl(ids, { live: true }),
     h('details', { open: sel.length === 1 }, h('summary', { class: 'muted' }, `Channel sliders (${common.length})`),
       common.map(c => {
         const v = firstVals[c.name] ?? c.default ?? 0;

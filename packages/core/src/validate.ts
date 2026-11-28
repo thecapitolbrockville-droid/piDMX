@@ -2,6 +2,7 @@
 
 import { defaultMusic, defaultSchedule, emptyShow } from './venue.js';
 import { parseTime, validTimeZone } from './schedule.js';
+import { clampDiffusion } from './diffusion.js';
 import type { Show } from './types.js';
 
 const arr = <T>(v: unknown, fallback: T[] = []): T[] => (Array.isArray(v) ? (v as T[]) : fallback);
@@ -18,6 +19,7 @@ export function normalizeShow(input: unknown): Show {
     universes: arr(o.universes, base.universes),
     fixtures: arr(o.fixtures).filter(f => f && typeof (f as any).id === 'string').map((f: any) => ({
       ...f, universe: Math.max(1, Math.round(Number(f.universe) || 1)), address: Math.max(1, Math.min(512, Math.round(Number(f.address) || 1))),
+      diffusion: f.diffusion === undefined || f.diffusion === null ? undefined : clampDiffusion(f.diffusion),
     })),
     groups: arr(o.groups).map((g: any) => ({ ...g, fixtureIds: arr(g.fixtureIds) })),
     scenes: arr(o.scenes).map((s: any) => ({

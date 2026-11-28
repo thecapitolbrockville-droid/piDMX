@@ -77,6 +77,8 @@ export interface PatchedFixture {
   /** Explicit "Link to fixture" so a shared address is intentional, not a mistake. */
   linkedTo?: string;
   notes?: string;
+  /** Beam softness 0 (hard spot) - 100 (full frost). Unset = guessed from the light's type. See diffusion.ts. */
+  diffusion?: number;
 }
 
 export type OutputConfig =

@@ -10,3 +10,4 @@ export * from './protocol.js';
 export * from './validate.js';
 export * from './beat.js';
 export * from './schedule.js';
+export * from './diffusion.js';
