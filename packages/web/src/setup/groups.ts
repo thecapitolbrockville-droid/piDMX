@@ -4,6 +4,7 @@ import type { Chase, Group, PhoneLayout, PhonePage } from '@pidmx/core';
 import { h, modal, uid } from '../ui.js';
 import { field } from './patch.js';
 import { client, refresh, run, selection, setShow, show } from './state.js';
+import { softnessControl } from './softness.js';
 
 let openGroup: string | null = null;
 
@@ -43,6 +44,7 @@ function groupEditor(g: Group) {
       const on = g.fixtureIds.includes(f.id);
       return h('span', { class: 'chip' + (on ? ' on' : ''), onclick: () => save({ fixtureIds: on ? g.fixtureIds.filter(x => x !== f.id) : [...g.fixtureIds, f.id] }) }, f.name);
     })),
+    g.fixtureIds.length ? h('div', { class: 'col' }, h('h3', { style: 'margin:4px 0' }, 'Beam softness for this group'), softnessControl(g.fixtureIds)) : null,
     h('div', { class: 'row end' },
       h('button', { onclick: () => { selection.clear(); g.fixtureIds.forEach(id => selection.add(id)); refresh(); } }, 'Select in programmer'),
       h('button', { class: 'danger', onclick: () => { if (confirm(`Delete group ${g.name}?`)) { openGroup = null; setShow('groups', s.groups.filter(x => x.id !== g.id)); } } }, 'Delete')));

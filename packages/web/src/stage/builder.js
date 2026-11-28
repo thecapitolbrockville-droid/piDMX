@@ -113,12 +113,20 @@ const beamGeo = new THREE.ConeGeometry(1, 1, 28, 1, true); beamGeo.translate(0,-
 const beamShader = {
   vertexShader:`varying float vZ; varying vec3 vN; varying vec3 vV;
     void main(){ vZ = -position.z; vec4 mv = modelViewMatrix*vec4(position,1.0); vV = normalize(-mv.xyz); vN = normalize(normalMatrix*normal); gl_Position = projectionMatrix*mv; }`,
-  fragmentShader:`uniform vec3 color; uniform float opacity; varying float vZ; varying vec3 vN; varying vec3 vV;
-    void main(){ float edge = pow(abs(dot(vN,vV)),1.6); float fade = pow(clamp(1.0-vZ,0.0,1.0),1.3)*(0.35+0.65*smoothstep(0.0,0.08,vZ)); gl_FragColor = vec4(color, opacity*edge*fade); }`
+  fragmentShader:`uniform vec3 color; uniform float opacity; uniform float soft; varying float vZ; varying vec3 vN; varying vec3 vV;
+    void main(){ float edge = pow(abs(dot(vN,vV)),mix(0.55,3.4,soft)); float fade = pow(clamp(1.0-vZ,0.0,1.0),1.3)*(0.35+0.65*smoothstep(0.0,0.08,vZ)); gl_FragColor = vec4(color, opacity*edge*fade); }`
 };
 const poolTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
   const gr = g.createRadialGradient(64,64,0,64,64,64); gr.addColorStop(0,'rgba(255,255,255,1)'); gr.addColorStop(.55,'rgba(255,255,255,.55)'); gr.addColorStop(.85,'rgba(255,255,255,.12)'); gr.addColorStop(1,'rgba(255,255,255,0)');
   g.fillStyle = gr; g.fillRect(0,0,128,128); const t = new THREE.CanvasTexture(c); return t; })();
+const poolTexs = new Map();
+function poolTexFor(d){   // light pool with a hard edge (d=0) to a long, soft falloff (d=1); 6 cached steps
+  const k = Math.round(clamp(d,0,1)*5); if (poolTexs.has(k)) return poolTexs.get(k);
+  const s = k/5, c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(64,64,0,64,64,64);
+  if (s < 0.01){ gr.addColorStop(0,'rgba(255,255,255,1)'); gr.addColorStop(.78,'rgba(255,255,255,.95)'); gr.addColorStop(.86,'rgba(255,255,255,.35)'); gr.addColorStop(.92,'rgba(255,255,255,0)'); gr.addColorStop(1,'rgba(255,255,255,0)'); }
+  else for (let i = 0; i <= 12; i++){ const x = i/12, edge = 0.9 - 0.25*s, w = 0.05 + 0.6*s; const a = x < edge - w ? 1 : x > edge + w*0.6 ? 0 : 0.5 + 0.5*Math.cos(Math.PI*(x-(edge-w))/(w*1.6)); gr.addColorStop(x, 'rgba(255,255,255,' + Math.max(0,Math.min(1,a)).toFixed(3) + ')'); }
+  g.fillStyle = gr; g.fillRect(0,0,128,128); const t = new THREE.CanvasTexture(c); poolTexs.set(k, t); return t; }
 const poolGeo = new THREE.PlaneGeometry(2,2);
 
 /* Fixture body geometries (lens faces -Z) */
@@ -408,7 +416,7 @@ function buildFix(f){
   const body = new THREE.Mesh(B.body, M.body); aim.add(body);
   const lensMat = new THREE.MeshBasicMaterial({color:0xffffff}); const lens = new THREE.Mesh(B.lens, lensMat); aim.add(lens);
   let yoke = null; if (B.yoke || f.kind==='spot'){ yoke = new THREE.Mesh(B.yoke || yokeGeo, M.body); mount.add(yoke); } if (B.yoke) clamp_.visible = false;
-  const beamMat = new THREE.ShaderMaterial({uniforms:{color:{value:new THREE.Color()}, opacity:{value:.5}}, vertexShader:beamShader.vertexShader, fragmentShader:beamShader.fragmentShader, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide});
+  const beamMat = new THREE.ShaderMaterial({uniforms:{color:{value:new THREE.Color()}, opacity:{value:.5}, soft:{value:.35}}, vertexShader:beamShader.vertexShader, fragmentShader:beamShader.fragmentShader, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide});
   const beam = new THREE.Mesh(beamGeo, beamMat); beam.renderOrder = 2; aim.add(beam);
   const pick = new THREE.Mesh(pickFixGeo, M.pick); aim.add(pick);
   pick.userData.ref = {t:'fix', id:f.id}; body.userData.ref = {t:'fix', id:f.id};
@@ -454,13 +462,14 @@ function placeFix(f){
   const dir = dirFromPanTilt(fr.yaw, f.pan, f.tilt);
   const hit = sceneHit(origin, dir);
   const len = hit ? Math.max(0.2, hit.t) : 15;
-  const half = rad(clamp(f.beam,1,120)/2), r = len*Math.tan(half);
+  const dif = clamp((f.diffusion ?? 35)/100, 0, 1), beamA = clamp(f.beam*(1+0.45*dif), 1, 140);
+  const half = rad(beamA/2), r = len*Math.tan(half);
   e.beam.scale.set(r, r, len);
   const I = (f.intensity/100) * look.master;
   const col = new THREE.Color(f.color);
   e.lensMat.color.copy(col).multiplyScalar(0.25 + 0.75*I);
-  e.beamMat.uniforms.color.value.copy(col);
-  e.beamMat.uniforms.opacity.value = look.haze * 0.24 * I * (f.kind==='strobe'?0.5:1) * (14/Math.max(8,f.beam))**0.35;
+  e.beamMat.uniforms.color.value.copy(col); e.beamMat.uniforms.soft.value = dif;
+  e.beamMat.uniforms.opacity.value = look.haze * 0.24 * I * (f.kind==='strobe'?0.5:1) * (14/Math.max(8,f.beam))**0.35 * (1 - 0.4*dif);
   e.beam.visible = look.beams && I > 0.01;
   // real light for the first MAX_REAL fixtures: lights surfaces properly and casts shadows
   const idx = S.fixtures.indexOf(f), real = look.real && idx < lim().real && I > 0.01;
@@ -469,8 +478,8 @@ function placeFix(f){
   if (!real && e.spot) dropSpot(e);
   if (e.spot){
     e.spot.position.copy(origin); e.spot.target.position.copy(origin).addScaledVector(dir, len);
-    e.spot.color.copy(col); e.spot.intensity = 2.4 * I * (25/Math.max(10,f.beam))**0.4;
-    e.spot.angle = Math.min(rad(clamp(f.beam,2,120)/2) * 1.08, Math.PI/2.2); e.spot.distance = Math.max(len*1.8, 2.5);
+    e.spot.color.copy(col); e.spot.intensity = 2.4 * I * (25/Math.max(10,f.beam))**0.4 / (1 + 0.5*dif); e.spot.penumbra = 0.06 + 0.92*dif;
+    e.spot.angle = Math.min(rad(clamp(beamA,2,140)/2) * (1.02 + 0.12*dif), Math.PI/2.2); e.spot.distance = Math.max(len*1.8, 2.5);
     const castNow = look.shadows && idx < lim().shadow; if (e.spot.castShadow !== castNow){ e.spot.castShadow = castNow; }
     e.spot.shadow.camera.far = e.spot.distance;
     // bounce: the lit surface re-emits some of the light, tinted by its own colour (a red table throws red, black paint almost nothing)
@@ -486,7 +495,7 @@ function placeFix(f){
     } else dropBounce(e);
   }
   if (hit && look.pools && !e.spot && I > 0.01){
-    e.pool.visible = true;
+    e.pool.visible = true; { const pt = poolTexFor(dif); if (e.poolMat.map !== pt){ e.poolMat.map = pt; e.poolMat.needsUpdate = true; } }
     const n = hit.n, cosI = Math.max(Math.abs(dir.dot(n)), 0.28);
     const x = _d.copy(dir).addScaledVector(n, -dir.dot(n));
     if (x.lengthSq() < 1e-6) x.set(1,0,0).addScaledVector(n, -n.x); x.normalize();
@@ -505,6 +514,7 @@ function placeFix(f){
     // light reflected = light colour x surface colour: red light on a red table glows, on black paint it nearly vanishes
     const alb = hit.albedo || surfAlbedo(S.room.floorMat);
     e.poolMat.color.copy(col).multiply(alb).multiplyScalar((hit.small ? 1.1 : 1.9) * clamp(I * (0.16 + 0.75*fall) * (25/Math.max(10,f.beam))**0.5, 0, 0.85));
+    e.poolMat.color.multiplyScalar(1/(1 + 0.55*dif));   // the same light spread over a wider, softer pool
   } else e.pool.visible = false;
 }
 const _ray = new THREE.Ray(), _box3 = new THREE.Box3(), _inv = new THREE.Matrix4(), _lo = new THREE.Vector3(), _ld = new THREE.Vector3(), _hp = new THREE.Vector3();
@@ -1112,6 +1122,10 @@ function paneFix(F, f){
   F.buttons([['Aim at a point…', ()=>setTool('aim'), 'primary']]);
   F.h3('Beam');
   F.num('Beam angle', ()=>f.beam, v=>{ f.beam = v; changedFix(f); }, 2, 120, 1, '°');
+  { const setD = (v, done) => { f.diffusion = v; changedFix(f, done); if (done !== false && window.__pidmxSetDiffusion) window.__pidmxSetDiffusion([f], v); };
+    F.range('Beam softness', ()=>f.diffusion ?? 35, setD, 0, 100, 1);
+    F.buttons([['Hard', ()=>{ setD(0); renderPane(); }], ['Medium', ()=>{ setD(35); renderPane(); }], ['Soft', ()=>{ setD(65); renderPane(); }], ['Frost', ()=>{ setD(100); renderPane(); }]]);
+    F.note('How harsh the edge of the beam is: Hard is a crisp spot, Frost is a soft, even wash.' + (f.diffusionLink ? ' This light has a real ' + f.diffusionLink + ' channel, so piDMX sends it to the light too.' : ' Shown in 3D only (add a frost gel or diffuser to change the real light).')); }
   F.color('Colour', ()=>f.color, (v,done)=>{ f.color = v; changedFix(f, done); });
   F.range('Intensity', ()=>f.intensity, (v,done)=>{ f.intensity = v; changedFix(f, done); }, 0, 100, 1);
   F.h3('DMX patch');
@@ -1132,6 +1146,9 @@ function paneMultiFix(F){
   F.range('Pan', ()=>list[0].pan, (v,done)=>all(f=>f.pan=v, done), -180, 180, 1);
   F.h3('Beam');
   F.num('Beam angle', ()=>list[0].beam, v=>all(f=>f.beam=v), 2, 120, 1, '°');
+  { const setD = (v, done) => { all(f=>f.diffusion=v, done); if (done !== false && window.__pidmxSetDiffusion) window.__pidmxSetDiffusion(list, v); };
+    F.range('Beam softness', ()=>list[0].diffusion ?? 35, setD, 0, 100, 1);
+    F.buttons([['Hard', ()=>{ setD(0); renderPane(); }], ['Medium', ()=>{ setD(35); renderPane(); }], ['Soft', ()=>{ setD(65); renderPane(); }], ['Frost', ()=>{ setD(100); renderPane(); }]]); }
   F.color('Colour', ()=>list[0].color, (v,done)=>all(f=>f.color=v, done));
   F.range('Intensity', ()=>list[0].intensity, (v,done)=>all(f=>f.intensity=v, done), 0, 100, 1);
   F.buttons([['Re-address in order', ()=>{ list.forEach(f=>f.address=0); autoAddress(list); commit(); renderPane(); }], ['Delete all', deleteSel, 'danger']]);
