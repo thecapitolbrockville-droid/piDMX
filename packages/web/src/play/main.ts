@@ -4,6 +4,7 @@ import '../style.css';
 import { ANSWER_GROUPS, cueStatus, type Group, type LiveState, type PhoneFader, type PhonePad, type Show } from '@pidmx/core';
 import { EngineClient } from '../client.js';
 import { h, mount, toast } from '../ui.js';
+import { masterStrip, strip, updateBoard } from '../board.js';
 
 const client = new EngineClient('play');
 const root = document.getElementById('app')!;
@@ -30,18 +31,21 @@ function render() {
   if (client.wizard && client.connected) return mount(root, wizardScreen());
   if (!show) return mount(root, h('div', { class: 'play' }, h('header', null, h('b', null, 'piDMX')), h('main', null, h('p', { class: 'muted' }, client.connected ? 'Loading...' : 'Connecting to piDMX...'))));
   const pages = show.phone.pages;
-  if (page >= pages.length) page = 0;
-  const pg = pages[page];
+  if (page > pages.length) page = 0;
+  const board = page === pages.length;   // the last tab is always the Board
+  const pg = board ? undefined : pages[page];
   mount(root, h('div', { class: 'play' },
     h('header', null,
       h('b', { style: 'color:var(--accent)' }, 'piDMX'), h('span', { class: 'muted grow' }, show.name),
       h('span', { id: 'conn', class: 'dot ' + (client.connected ? 'ok' : 'bad'), title: client.connected ? 'Connected' : 'Offline' })),
     h('main', null,
       client.connected ? null : h('div', { class: 'offline' }, 'Reconnecting... the lights keep their last look.'),
-      pages.length > 1 ? h('div', { class: 'pages' }, pages.map((p, i) => h('button', { class: i === page ? 'on' : '', onclick: () => { page = i; render(); } }, p.name))) : null,
-      h('div', { class: 'pads' }, pg?.pads.map(p => padEl(show, p))),
-      pg?.faders.length ? h('div', { class: 'faders' }, pg.faders.map(f => faderEl(show, f))) : null,
-      liveControl(show),
+      h('div', { class: 'pages' }, pages.map((p, i) => h('button', { class: i === page ? 'on' : '', onclick: () => { page = i; render(); } }, p.name)),
+        h('button', { class: board ? 'on' : '', onclick: () => { page = pages.length; render(); } }, 'Board')),
+      board ? boardPage(show) : [
+        h('div', { class: 'pads' }, pg?.pads.map(p => padEl(show, p))),
+        pg?.faders.length ? h('div', { class: 'faders' }, pg.faders.map(f => faderEl(show, f))) : null,
+        liveControl(show)],
       h('button', { onclick: () => client.fire({ op: 'scenes.clear' }) }, 'All scenes off'),
     ),
     h('footer', null,
@@ -53,6 +57,14 @@ function render() {
       h('button', { onclick: () => client.fire({ op: 'overrides.clear' }) }, 'CLEAR LIVE'),
     )));
   updateLive();
+}
+
+/** Board: the control board's group faders and flash buttons, simplified for one hand. */
+function boardPage(show: Show) {
+  return h('div', { class: 'col' },
+    h('p', { class: 'muted', style: 'margin:0;font-size:13px' }, 'Each fader brings that group up on top of the scenes. Hold Flash for full.'),
+    h('div', { class: 'strips' }, masterStrip(client), show.groups.map(g => strip(client, show, 'group', g.id, { compact: true }))),
+    h('button', { onclick: () => client.fire({ op: 'console.clear' }) }, 'Release board'));
 }
 
 function cueEl(show: Show, id: string) {
@@ -165,6 +177,7 @@ function updateLive() {
     (track.previousSibling as HTMLElement).textContent = Math.round(v * 100) + '%';
   });
   updateCues();
+  updateBoard(root, client.show, live);
   const dot = document.getElementById('conn');
   if (dot) dot.className = 'dot ' + (client.connected ? 'ok' : 'bad');
 }

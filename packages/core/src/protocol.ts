@@ -22,6 +22,12 @@ export type Command =
   | { op: 'cue.back'; id: string }
   | { op: 'cue.goto'; id: string; index: number }
   | { op: 'cue.release'; id: string }
+  | { op: 'console.level'; kind: 'fixture' | 'group'; id: string; value: number }
+  | { op: 'console.color'; kind: 'fixture' | 'group'; id: string; color: string }
+  | { op: 'console.flash'; kind: 'fixture' | 'group'; id: string; down: boolean }
+  | { op: 'console.solo'; kind?: 'fixture' | 'group'; id?: string }
+  | { op: 'console.clear' }
+  | { op: 'console.record'; name: string; color?: string }
   | { op: 'master'; value: number }
   | { op: 'group.level'; id: string; value: number }
   | { op: 'group.override'; id: string; value: LiveGroupOverride | null }
@@ -82,7 +88,7 @@ export type ServerMessage =
   | { t: 'toast'; message: string };
 
 export const SETUP_ONLY: ReadonlySet<Command['op']> = new Set([
-  'programmer.set', 'programmer.clear', 'programmer.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset',
+  'programmer.set', 'programmer.clear', 'programmer.record', 'console.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset',
   'output.restart', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch', 'library.search',
 ]);
 /** The phone may answer the wizard (spec 4.4, "answer from phone") but nothing else in setup. */

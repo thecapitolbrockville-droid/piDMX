@@ -149,6 +149,7 @@ export class Engine extends EventEmitter {
     // cue lists come back on the cue they were on, with no fade; ones that were fading out are gone
     live.cueLists = (live.cueLists ?? []).filter(c => !c.released && this.show.cueLists?.some(x => x.id === c.id)).map(c => ({ ...c, prev: -1, started: now - 3600_000 }));
     live.highlight = []; live.flashAll = false;
+    if (live.console) live.console = { ...live.console, flash: [] };   // a held flash button is never "held" after a restart
     return live;
   }
 
@@ -168,6 +169,7 @@ export class Engine extends EventEmitter {
     this.live.cueLists = (this.live.cueLists ?? []).filter(c => { const l = this.show.cueLists?.find(x => x.id === c.id); return !!l && c.index < l.cues.length; });
     const fixtureIds = new Set(this.show.fixtures.map(f => f.id));
     for (const id of Object.keys(this.live.programmer)) if (!fixtureIds.has(id)) delete this.live.programmer[id];
+    if (this.live.console) for (const id of Object.keys(this.live.console.fixtures)) if (!fixtureIds.has(id)) delete this.live.console.fixtures[id];
     if (outputsToo) this.configureOutputs();
     this.emit('show', this.show);
     this.liveChanged();
@@ -241,6 +243,28 @@ export class Engine extends EventEmitter {
         break;
       }
       case 'chase.speed': { const rc = L.chases.find(c => c.id === cmd.id); if (rc) rc.speed = Math.max(0.25, Math.min(4, cmd.speed)); break; }
+      case 'console.level': case 'console.color': case 'console.flash': case 'console.solo': case 'console.clear': {
+        const con = (L.console ??= { fixtures: {}, groups: {}, flash: [] });
+        const exists = cmd.op === 'console.clear' || (cmd.op === 'console.solo' && !cmd.id) ||
+          (cmd.kind === 'group' ? this.show.groups.some(g => g.id === cmd.id) : this.show.fixtures.some(f => f.id === cmd.id));
+        if (!exists) throw new Error('No such light or group');
+        const key = cmd.op !== 'console.clear' && cmd.id ? (cmd.kind === 'group' ? 'g:' : 'f:') + cmd.id : '';
+        const map = cmd.op !== 'console.clear' && cmd.kind === 'group' ? con.groups : con.fixtures;
+        if (cmd.op === 'console.level') map[cmd.id] = { ...map[cmd.id], level: clamp01(cmd.value) };
+        else if (cmd.op === 'console.color') { if (!/^#[0-9a-f]{6}$/i.test(cmd.color)) throw new Error('Bad colour'); map[cmd.id] = { level: map[cmd.id]?.level ?? 0, color: cmd.color }; }
+        else if (cmd.op === 'console.flash') con.flash = cmd.down ? [...new Set([...con.flash, key])] : con.flash.filter(k => k !== key);
+        else if (cmd.op === 'console.solo') con.solo = key && con.solo !== key ? key : undefined;
+        else L.console = { fixtures: {}, groups: {}, flash: [] };
+        break;
+      }
+      case 'console.record': {
+        const values = this.mixer.layouts.flatMap(lay => Object.entries(this.mixer.consoleValues(L, lay) ?? {}).map(([channel, value]) => ({ fixtureId: lay.fixture.id, channel, value })));
+        if (!values.length) throw new Error('Nothing is up on the board: raise a fader first.');
+        const scene: Scene = { id: 's-' + Math.random().toString(36).slice(2, 9), name: cmd.name || 'Board look', values, fadeIn: this.show.settings.defaultFade, fadeOut: this.show.settings.defaultFade, mode: 'exclusive', bank: 'look', color: cmd.color ?? '#ffb347' };
+        this.show.scenes.push(scene);
+        this.showChanged();
+        return scene;
+      }
       case 'master': L.master = clamp01(cmd.value); break;
       case 'group.level': L.groupLevels[cmd.id] = clamp01(cmd.value); break;
       case 'group.override': if (cmd.value) L.groupOverrides[cmd.id] = { ...L.groupOverrides[cmd.id], ...cmd.value }; else delete L.groupOverrides[cmd.id]; break;

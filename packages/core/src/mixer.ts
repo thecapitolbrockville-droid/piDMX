@@ -95,6 +95,40 @@ export class Mixer {
   }
 
   layout(id: string) { return this.byId.get(id); }
+
+  /** The control board's level and colour for one light: its own fader, or a group fader it is in, whichever is higher. Flash = full. */
+  consoleFor(live: LiveState, L: FixtureLayout): { level: number; color: string } | null {
+    const con = live.console;
+    if (!con) return null;
+    const flash = con.flash ?? [];
+    let level = 0, color: string | undefined;
+    const take = (f: { level: number; color?: string } | undefined, flashKey: string) => {
+      const lv = flash.includes(flashKey) ? 1 : f?.level ?? 0;
+      if (lv > level) { level = lv; color = f?.color; }
+    };
+    take(con.fixtures?.[L.fixture.id], 'f:' + L.fixture.id);
+    for (const g of L.groups) take(con.groups?.[g], 'g:' + g);
+    return level > 0 ? { level, color: color ?? '#ffffff' } : null;
+  }
+
+  /** Is this light shown while something is soloed? */
+  private inSolo(live: LiveState, L: FixtureLayout): boolean {
+    const solo = live.console?.solo;
+    if (!solo) return true;
+    return solo === 'f:' + L.fixture.id || L.groups.some(g => solo === 'g:' + g);
+  }
+
+  /** Channel values for the control board's look on a light (for "Save board as scene"). */
+  consoleValues(live: LiveState, L: FixtureLayout): Record<string, number> | null {
+    const c = this.consoleFor(live, L);
+    if (!c) return null;
+    const vals = colorToChannelValues(c.color, L.channels.map(x => ({ name: x.name, type: x.def.type })));
+    for (const ch of L.channels) {
+      if (ch.def.type === 'intensity') vals[ch.name] = Math.round(c.level * 255);
+      else if (!L.hasDimmer && ch.name in vals) vals[ch.name] = Math.round(vals[ch.name] * c.level);
+    }
+    return vals;
+  }
   scene(id: string) { return this.scenes.get(id); }
 
   private chaseLayer(rc: RunningChase, now: number): Layer | null {
@@ -172,6 +206,10 @@ export class Mixer {
       const gate = strobeHz > 0 ? ((now * strobeHz / 1000) % 1 < 0.35 ? 1 : 0) : 1;
       const factor = live.master * groupFactor * gate;
       const prog = live.programmer[id];
+      // control board: brings the light up on top of scenes (intensity: highest wins; colour: the board's while its fader is up)
+      const con = this.consoleFor(live, L);
+      const conVals = con ? this.consoleValues(live, L) : null;
+      const soloOut = !this.inSolo(live, L);
       for (const c of L.channels) {
         const t = c.def.type;
         let v = c.def.default ?? 0;
@@ -187,7 +225,9 @@ export class Mixer {
             if (t === 'intensity') v = ovInt * 255;
             else if (!L.hasDimmer && isColor(t)) v = v * ovInt;   // virtual dimmer
           }
+          if (conVals && c.name in conVals) v = t === 'intensity' ? Math.max(v, conVals[c.name]) : conVals[c.name];
           if (t === 'intensity' || (!L.hasDimmer && isColor(t))) v *= factor;
+          if (soloOut && (t === 'intensity' || (!L.hasDimmer && isColor(t)))) v = 0;
           if (prog && c.name in prog) v = prog[c.name];
           if (highlight.has(id) || live.flashAll) {
             if (t === 'intensity' || t === 'red' || t === 'green' || t === 'blue' || t === 'white') v = c.def.highlight ?? 255;

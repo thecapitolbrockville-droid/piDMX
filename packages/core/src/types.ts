@@ -256,6 +256,24 @@ export interface RunningCueList {
   released?: boolean;
 }
 
+/** One fader on the control board (Console). */
+export interface ConsoleFader {
+  /** 0-1 */
+  level: number;
+  /** #rrggbb the light shows while its fader is up (default white) */
+  color?: string;
+}
+
+/** The control board: faders that bring lights up on top of scenes, like the channel faders on an Obey 70. */
+export interface ConsoleState {
+  fixtures: Record<string, ConsoleFader>;
+  groups: Record<string, ConsoleFader>;
+  /** Flash buttons being held: "f:<fixtureId>" or "g:<groupId>". */
+  flash: string[];
+  /** Solo: only this light or group shows ("f:<id>" / "g:<id>"). */
+  solo?: string;
+}
+
 export interface LiveGroupOverride {
   /** 0-1 or undefined to leave intensity alone */
   intensity?: number;
@@ -274,6 +292,8 @@ export interface LiveState {
   groupLevels: Record<string, number>;   // 0-1, default 1
   blackout: boolean;
   flashAll: boolean;
+  /** Control board faders, flash and solo. Optional so older live.json files keep working. */
+  console?: ConsoleState;
   /** Phone live control per group, on top of running scenes. */
   groupOverrides: Record<string, LiveGroupOverride>;
   /** Setup programmer: fixtureId -> channel name -> value. Overrides everything except blackout. */

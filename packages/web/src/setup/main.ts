@@ -5,6 +5,7 @@ import { h, mount } from '../ui.js';
 import { fixturesTab } from './fixtures.js';
 import { chasesTab, groupsTab, phoneTab } from './groups.js';
 import { cueKey, cuesTab, updateCuesLive } from './cues.js';
+import { consoleTab, updateConsoleLive } from './console.js';
 import { outputsTab, showTab, updateMonitor, updateStatus } from './outputs.js';
 import { patchTab } from './patch.js';
 import { programTab, updateProgramLive } from './program.js';
@@ -12,6 +13,7 @@ import { client, setRerender } from './state.js';
 import { updateWizard, wizardTab } from './wizard.js';
 
 const TABS: { id: string; label: string; render: () => Node }[] = [
+  { id: 'console', label: 'Console', render: consoleTab },
   { id: 'program', label: 'Program & scenes', render: programTab },
   { id: 'patch', label: 'Patch', render: patchTab },
   { id: 'groups', label: 'Groups', render: groupsTab },
@@ -58,6 +60,7 @@ function onLive() {
   if (!pageEl) return;
   updateProgramLive(pageEl);
   if (tabId() === 'cues') updateCuesLive(pageEl);
+  if (tabId() === 'console') updateConsoleLive(pageEl);
   const bo = document.getElementById('topBo'); if (bo) bo.className = client.live?.blackout ? 'stop' : '';
 }
 
