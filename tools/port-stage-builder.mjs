@@ -14,9 +14,10 @@ const src = process.argv[2];
 if (!src) { console.error('usage: port-stage-builder.mjs <stage-builder_vN.html> [venue-plan.jpg]'); process.exit(1); }
 const html = fs.readFileSync(src, 'utf8');
 
-const scriptStart = html.lastIndexOf('<script>');
+// the main block is the last <script> tag on a line of its own (the code itself contains '<script>' strings)
+const scriptStart = html.lastIndexOf('\n<script>\n') + 1;
 const scriptEnd = html.lastIndexOf('</script>');
-if (scriptStart < 0 || scriptEnd < scriptStart) throw new Error('Could not find the main <script> block');
+if (scriptStart < 1 || scriptEnd < scriptStart) throw new Error('Could not find the main <script> block');
 let js = html.slice(scriptStart + '<script>'.length, scriptEnd);
 let page = html.slice(0, scriptStart) + html.slice(scriptEnd + '</script>'.length);
 page = page.replace(/<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/three[^"]*"><\/script>\s*/g, '');
@@ -94,6 +95,8 @@ const out = withHead.replace(/(<div id="app">)/, '$1').trimEnd() + `\n<script ty
 
 fs.writeFileSync(path.join(root, 'packages/web/stage.html'), out);
 fs.writeFileSync(path.join(root, 'packages/web/src/stage/builder.js'), js);
+// the stand-alone prototype doubles as the template for "Share 3D walkthrough" exports (see src/stage/walkthrough-hook.ts)
+fs.copyFileSync(src, path.join(root, 'packages/web/public/walkthrough-template.html'));
 const plan = process.argv[3] ?? path.join(path.dirname(src), 'venue-plan.jpg');
 if (fs.existsSync(plan)) fs.copyFileSync(plan, path.join(root, 'packages/web/public/venue-plan.jpg'));
 console.log(`Ported ${path.basename(src)} -> packages/web/stage.html + src/stage/builder.js (${Math.round(js.length / 1024)} KB)`);
