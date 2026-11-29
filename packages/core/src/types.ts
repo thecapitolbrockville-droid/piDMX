@@ -2,6 +2,8 @@
 // Values are stored per fixture and per channel NAME, never raw address,
 // so re-patching a fixture keeps every scene working.
 
+import type { ActiveEffect, GameConfig } from './game.js';
+
 export type ChannelType =
   | 'intensity' | 'red' | 'green' | 'blue' | 'white' | 'amber' | 'uv' | 'lime'
   | 'cyan' | 'magenta' | 'yellow' | 'cto'
@@ -215,6 +217,8 @@ export interface Show {
   phone: PhoneLayout;
   /** The 3D stage layout (.pidmx-stage.json content). */
   stage?: unknown;
+  /** Game-aware lighting: lanes, and what each scoring event does. */
+  game: GameConfig;
   settings: ShowSettings;
   /** Stamped when the show file is downloaded: when, where from, and whether it was planned with no lights connected. */
   exportInfo?: { at: string; host?: string; engineVersion?: string; offline?: boolean };
@@ -302,6 +306,8 @@ export interface LiveState {
   programmer: Record<string, Record<string, number>>;
   /** Fixtures being highlighted (identify). */
   highlight: string[];
+  /** Game effects playing now (bullseye flashes, held lane colours). */
+  effects: ActiveEffect[];
   seqCounter: number;
 }
 

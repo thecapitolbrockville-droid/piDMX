@@ -3,6 +3,7 @@
 import '../style.css';
 import { h, mount } from '../ui.js';
 import { fixturesTab } from './fixtures.js';
+import { gameTab, updateGame } from './game.js';
 import { chasesTab, groupsTab, phoneTab } from './groups.js';
 import { cueKey, cuesTab, updateCuesLive } from './cues.js';
 import { consoleTab, updateConsoleLive } from './console.js';
@@ -24,6 +25,7 @@ const TABS: { id: string; label: string; render: () => Node }[] = [
   { id: 'chases', label: 'Chases', render: chasesTab },
   { id: 'cues', label: 'Cue lists', render: cuesTab },
   { id: 'phone', label: 'Phone screen', render: phoneTab },
+  { id: 'game', label: 'Game lighting', render: gameTab },
   { id: 'fixtures', label: 'Fixtures', render: fixturesTab },
   { id: 'wizard', label: 'What is this light?', render: wizardTab },
   { id: 'outputs', label: 'Outputs & monitor', render: outputsTab },
@@ -86,6 +88,7 @@ client.on('info', () => {
 });
 client.on('dmx', () => { if (pageEl && tabId() === 'outputs') updateMonitor(pageEl); });
 client.on('wizard', () => { if (pageEl && tabId() === 'wizard') updateWizard(pageEl); });
+client.on('game', () => { if (pageEl && tabId() === 'game') updateGame(pageEl); });
 window.addEventListener('hashchange', render);
 setInterval(() => { if (pageEl && tabId() === 'cues') updateCuesLive(pageEl); }, 250);   // fade bar and auto-GO countdown
 window.addEventListener('keydown', e => { if (tabId() === 'cues') cueKey(e); });

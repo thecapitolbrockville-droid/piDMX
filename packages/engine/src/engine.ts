@@ -5,8 +5,8 @@ import { EventEmitter } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import {
-  checkIncomingShow, checkPatch, mergeIncomingShow, cueBack, cueGo, cueGoto, cueRelease, cueTick, emptyLive, emptyShow, fromOfl, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
-  type Command, type EngineInfo, type LiveState, type OutputStatus, type Scene, type Show, type ShowKey,
+  checkIncomingShow, checkPatch, mergeIncomingShow, cueBack, cueGo, cueGoto, cueRelease, cueTick, describeRule, parseGameEvent, makeEffect, matchRules, emptyLive, emptyShow, fromOfl, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
+  type Command, type EngineInfo, type GameEvent, type GameLogEntry, type LiveState, type OutputStatus, type Scene, type Show, type ShowKey,
 } from '@pidmx/core';
 import { Store } from './store.js';
 import { listSerialPorts } from './outputs/enttec.js';
@@ -52,6 +52,9 @@ export class Engine extends EventEmitter {
   private saveLiveT: NodeJS.Timeout | null = null;
   private tickCount = 0;
   private measuredFps = 0;
+  /** The last game events, newest last, for the setup screen's log. */
+  gameLog: GameLogEntry[] = [];
+  private gameTimers = new Set<NodeJS.Timeout>();
   /** Planning mode: the show's outputs are kept as they are, but nothing is sent to them. */
   planning = false;
 
@@ -97,6 +100,7 @@ export class Engine extends EventEmitter {
   async stop() {
     if (this.timer) clearTimeout(this.timer);
     this.updater.stop();
+    for (const t of this.gameTimers) clearTimeout(t);
     this.flushSaves();
     if (this.worker) {
       const w = this.worker; this.worker = null;
@@ -140,9 +144,10 @@ export class Engine extends EventEmitter {
       if (this.wizard.s.phase === 'ranges' && this.wizard.sweepDone(now)) { this.wizard.finishRanges(now); this.emitWizard(); }
     }
     if (cueTick(this.show, this.live, now)) this.liveChanged();   // auto-follow cues and finished releases
-    const { frames, finished } = this.mixer.compute(this.live, now);
-    if (finished.length) {
+    const { frames, finished, finishedFx } = this.mixer.compute(this.live, now);
+    if (finished.length || finishedFx.length) {
       this.live.scenes = this.live.scenes.filter(s => !finished.includes(s.id) || s.off === undefined);
+      if (finishedFx.length) this.live.effects = this.live.effects.filter(fx => !finishedFx.includes(fx.id));
       this.liveChanged();
     }
     this.frames = frames;
@@ -166,6 +171,8 @@ export class Engine extends EventEmitter {
     live.cueLists = (live.cueLists ?? []).filter(c => !c.released && this.show.cueLists?.some(x => x.id === c.id)).map(c => ({ ...c, prev: -1, started: now - 3600_000 }));
     live.highlight = []; live.flashAll = false;
     if (live.console) live.console = { ...live.console, flash: [] };   // a held flash button is never "held" after a restart
+    // a booked lane stays lit after a restart; one-shot flashes are long over
+    live.effects = (live.effects ?? []).filter(fx => fx.kind === 'hold' && (fx.duration === 0 || fx.start + fx.duration > now));
     return live;
   }
 
@@ -186,6 +193,7 @@ export class Engine extends EventEmitter {
     const fixtureIds = new Set(this.show.fixtures.map(f => f.id));
     for (const id of Object.keys(this.live.programmer)) if (!fixtureIds.has(id)) delete this.live.programmer[id];
     if (this.live.console) for (const id of Object.keys(this.live.console.fixtures)) if (!fixtureIds.has(id)) delete this.live.console.fixtures[id];
+    this.live.effects = this.live.effects.map(fx => ({ ...fx, fixtureIds: fx.fixtureIds.filter(id => fixtureIds.has(id)) })).filter(fx => fx.fixtureIds.length);
     if (outputsToo) this.configureOutputs();
     this.emit('show', this.show);
     this.liveChanged();
@@ -302,6 +310,8 @@ export class Engine extends EventEmitter {
       case 'overrides.clear': L.groupOverrides = {}; break;
       case 'blackout': L.blackout = !!cmd.on; break;
       case 'flashAll': L.flashAll = !!cmd.on; break;
+      case 'game.event': return this.gameEvent(parseGameEvent(cmd.event, 'test panel'));
+      case 'game.clear': L.effects = cmd.lane ? L.effects.filter(fx => fx.lane !== cmd.lane) : []; break;
       case 'programmer.set':
         for (const id of cmd.fixtureIds) {
           const lay = this.mixer.layout(id); if (!lay) continue;
@@ -418,6 +428,70 @@ export class Engine extends EventEmitter {
     if (cmd.op.startsWith('wizard.')) this.emitWizard();
     this.liveChanged();
     return undefined;
+  }
+
+  // ---------- game-aware lighting ----------
+
+  /** A scoring or booking system says something happened. Returns what piDMX did, for the log. */
+  gameEvent(ev: GameEvent): GameLogEntry {
+    const now = Date.now();
+    const L = this.live;
+    const cfg = this.show.game;
+    const entry: GameLogEntry = { at: now, event: ev, did: [] };
+    if (!cfg.enabled) entry.note = 'Game lighting is switched off, so nothing happened.';
+    const matches = matchRules(cfg, ev, this.show.groups);
+    if (cfg.enabled && ev.lane && !cfg.lanes.some(l => l.lane === ev.lane) && !matches.length) entry.note = `Lane ${ev.lane} has no lights set up on the Game lighting tab.`;
+    for (const { rule, lane, fixtureIds } of matches) {
+      const e = rule.effect;
+      const where = lane ? `lane ${lane}` : 'the venue';
+      switch (e.kind) {
+        case 'release': {
+          const ids = new Set(fixtureIds);
+          L.effects = L.effects.map(fx => (fx.kind === 'hold' ? { ...fx, fixtureIds: fx.fixtureIds.filter(id => !ids.has(id)) } : fx)).filter(fx => fx.fixtureIds.length);
+          entry.did.push(`Back to normal on ${where}.`);
+          break;
+        }
+        case 'scene': {
+          const sc = e.sceneId ? this.mixer.scene(e.sceneId) : undefined;
+          if (!sc) { entry.did.push('Skipped: the scene for this rule was deleted.'); break; }
+          this.sceneOn(sc, now);
+          const secs = e.duration || (sc.mode === 'flash' ? 1.5 : 0);
+          if (secs) this.later(secs, () => { this.release(sc.id, Date.now()); this.liveChanged(); });
+          entry.did.push(`Scene "${sc.name}"${secs ? ` for ${secs}s` : ''}.`);
+          break;
+        }
+        case 'chase': {
+          const ch = this.show.chases.find(c => c.id === e.chaseId);
+          if (!ch) { entry.did.push('Skipped: the chase for this rule was deleted.'); break; }
+          if (!L.chases.some(c => c.id === ch.id)) L.chases.push({ id: ch.id, started: now, seq: ++L.seqCounter, speed: 1 });
+          if (e.duration) this.later(e.duration, () => { this.live.chases = this.live.chases.filter(c => c.id !== ch.id); this.liveChanged(); });
+          entry.did.push(`Chase "${ch.name}"${e.duration ? ` for ${e.duration}s` : ''}.`);
+          break;
+        }
+        default: {
+          const fx = makeEffect(rule, fixtureIds, lane, now, ++L.seqCounter);
+          if (!fx) { entry.did.push(`Skipped: no lights for this rule on ${where}.`); break; }
+          if (fx.kind === 'hold') {
+            // a new hold replaces an older one on the same lights
+            const ids = new Set(fixtureIds);
+            L.effects = L.effects.map(x => (x.kind === 'hold' ? { ...x, fixtureIds: x.fixtureIds.filter(id => !ids.has(id)) } : x)).filter(x => x.fixtureIds.length);
+          }
+          L.effects.push(fx);
+          if (L.effects.length > 200) L.effects = L.effects.slice(-200);
+          entry.did.push(describeRule(rule, this.show.groups, this.show.scenes, this.show.chases).replace(/^[^:]*: /, '').replace('that lane', where));
+        }
+      }
+    }
+    this.gameLog.push(entry);
+    if (this.gameLog.length > 60) this.gameLog = this.gameLog.slice(-60);
+    this.emit('gameEvent', entry);
+    this.liveChanged();
+    return entry;
+  }
+
+  private later(seconds: number, fn: () => void) {
+    const t = setTimeout(() => { this.gameTimers.delete(t); fn(); }, seconds * 1000);
+    this.gameTimers.add(t);
   }
 
   private endWizard() {

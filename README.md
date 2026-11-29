@@ -79,6 +79,7 @@ Logs: `journalctl -u pidmx -f`. Show data lives in `/var/lib/pidmx` (with the la
 - **Setup (PC):** Program & scenes (pick lights or groups, colour and level, channel sliders with range names, record and update scenes), Patch (add lights, auto-address, 512-cell address map, overlap warnings with "Move to next free address", Find, printable patch sheet with Obey 70 buttons), Groups, Chases, Phone screen layout (pages, buttons, faders, live-colour groups, PIN), Fixtures, the "What is this light?" wizard, Outputs & DMX monitor (with raw channel test), and Show file (download, open, start over).
 - **Phone (Play):** big scene buttons, faders, live colour/level/strobe per group, Blackout, Flash All (hold), Clear Live, optional PIN, Add to Home Screen. No setup on the phone, except that while the "What is this light?" wizard runs, the phone shows its answer buttons and STOP so you can stand next to the light.
 - **3D:** the Stage Builder, ported in and driven live by the engine. Every light gets a 3D model picked from its type, size, channels and name (LED flat par, par can, 12-LED wall light, LED bar, moving head spot and wash, strobe, fogger, scanner, party effect). The models are tiny, built in code, and shared between copies; see them all at `/models.html`. Curt's measured venue loads into the show the first time and travels with the show file.
+- **Share 3D walkthrough:** a button in the 3D view writes one stand-alone web page of the venue for a phone or any browser (drag, pinch, camera stops, automatic tour, Lights only). Save camera stops from the same dialog. Send the file or share it from Dropbox; nobody can edit anything from it. The page is built from `public/walkthrough-template.html`, which the port tool keeps in sync with the prototype.
 - **Console (control board):** like an Obey 70 with every light on screen. A fader, colour, Flash and Solo for every light and every group, a grand master, Blackout, Flash all, Release board, all scenes, chases and cue-list GO buttons, and "Save board as scene". Faders work by drag, mouse wheel or arrow keys, and on touchscreens. The phone gets a simpler Board page (master and group faders with Flash).
 - **Cue lists (GO / BACK):** plan an evening as a list of cues (Doors open, Game time, Party, Closing, Lights out), each with a look, a fade time and an optional auto-GO, then run it with one GO button from the PC (or Space) or the phone. BACK, jump to any cue, Release, loop, notes for the operator, and "+ Cue from programmer". The venue show comes with an "Evening" list to try.
 - **Beam softness:** set how harsh each light's beam is, from Hard (crisp spot) through Medium and Soft to Frost (soft, even wash), per light, for a whole group, or in the 3D view. The 3D beams, haze and light pools follow it. On lights with a real frost or zoom channel it's sent to the light too (and can be recorded into scenes); on others it's a 3D setting, to match a frost gel or diffuser.
@@ -86,7 +87,46 @@ Logs: `journalctl -u pidmx -f`. Show data lives in `/var/lib/pidmx` (with the la
 - **Photo to scene:** pick, drop, paste or snap a photo; piDMX finds its main colours (black is left out), lets you change or skip them, and spreads them across all lights or chosen groups: mixed, one colour per group, the main colour only, or laid across the room using the 3D layout. Preview it on the lights and in the 3D view, then save it as a scene (and a phone button).
 - **Fixtures:** built-in generic RGB/RGBW/dimmer/36-LED mini flat par profiles; an offline copy of the whole Open Fixture Library (666 lights from 138 makers, searchable with no internet; MIT licence in `packages/engine/library/OFL-LICENSE.txt`), plus import by key online or from a JSON file; profile editor (channel order, types, ranges, modes) with OFL-style export; the wizard, which learns an unknown light channel by channel (with a STOP button and Space key, reset-channel locking, range mapping, and re-testing of "dead" channels once the light is open).
 
+## Game lighting (lights that react to the axe games)
+
+The **Game lighting** tab on the PC makes the lights answer what happens on the lanes. Your scoring or booking system sends piDMX a short message like "bullseye on lane 3", and piDMX flashes that lane. Out of the box, for the 8 lanes in the venue patch:
+
+| Event | What the lights do |
+|---|---|
+| `session_start` (lane booked / group starts) | Lane and seating lights fade up to warm white and stay on |
+| `session_end` | That lane goes back to whatever scene is running |
+| `game_start` | Target light pulses white twice |
+| `bullseye` | Target + seating flash green 3 times |
+| `killshot` | The whole lane flashes red and white |
+| `perfect_round` | The whole lane strobes |
+| `winner` | The whole lane runs a rainbow for 5 seconds |
+| `drop`, `miss` | Small red / blue pulse (switched off to start with) |
+
+Every rule can be changed: which event, which lanes, which lights (target, seating, UV, or any group), the effect (flash, pulse, strobe, rainbow, hold a colour, back to normal, play a scene, run a chase), colour, length and brightness, and "only when the score is at least". Flashes sit on top of the running scene and then hand the lights back; a held colour (a booked lane) survives a reboot. The grand master and Blackout always win.
+
+The **test panel** on the same tab fires any event on any lane by hand, and the **event log** shows every event piDMX received and what it did.
+
+**Sending events** (from anything on the venue network):
+
+```bash
+# easiest: open this address in a browser
+http://pidmx.local/api/event?type=bullseye&lane=3
+
+# from a program
+curl -X POST http://pidmx.local/api/events -H "Content-Type: application/json" \
+     -d '{"type":"bullseye","lane":3,"score":6}'
+# several at once: send a JSON list. "lane" left out = the whole venue.
+
+# live connection: WebSocket ws://pidmx.local/ws
+{"t":"hello","role":"game"}
+{"t":"event","event":{"type":"game_start","lane":2}}
+```
+
+Also accepted: `event` or `event_type` instead of `type`, and `lane_number` instead of `lane`. An optional **event key** (set on the tab) makes piDMX ignore events that don't include it (`X-Pidmx-Key` header, `"key"` in the JSON, or `?key=`), so a guest on the Wi-Fi can't trigger the lights. Events are limited to about 20 a second so a runaway script can't flood the lights. Browsers on other sites may send events too (CORS is open on `/api/events` only).
+
 ## Not done yet
+
+- A ready-made link to a specific scoring system (Arena Master or other). The event API above is what it will use.
 
 - 3D speed work: baked room lighting and instancing (the Stage Builder's quality tiers are in already).
 - The effects engine, glTF venue import, moving-head pan/tilt in 3D.
