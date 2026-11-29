@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import {
-  checkPatch, cueBack, cueGo, cueGoto, cueRelease, cueTick, describeRule, parseGameEvent, makeEffect, matchRules, emptyLive, emptyShow, fromOfl, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
+  checkIncomingShow, checkPatch, mergeIncomingShow, cueBack, cueGo, cueGoto, cueRelease, cueTick, describeRule, parseGameEvent, makeEffect, matchRules, emptyLive, emptyShow, fromOfl, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
   type Command, type EngineInfo, type GameEvent, type GameLogEntry, type LiveState, type OutputStatus, type Scene, type Show, type ShowKey,
 } from '@pidmx/core';
 import { Store } from './store.js';
@@ -27,6 +27,8 @@ export interface EngineOptions {
   libraryDir: string;
   /** Where to look for new versions (latest.json). */
   updateFeed?: string;
+  /** Start in planning mode (no lights connected; everything goes to the simulator). */
+  planning?: boolean;
 }
 
 export class Engine extends EventEmitter {
@@ -53,6 +55,8 @@ export class Engine extends EventEmitter {
   /** The last game events, newest last, for the setup screen's log. */
   gameLog: GameLogEntry[] = [];
   private gameTimers = new Set<NodeJS.Timeout>();
+  /** Planning mode: the show's outputs are kept as they are, but nothing is sent to them. */
+  planning = false;
 
   constructor(private opts: EngineOptions) {
     super();
@@ -68,6 +72,7 @@ export class Engine extends EventEmitter {
     this.show = show;
     this.mixer = new Mixer(show);
     this.live = this.restoreLive();
+    this.planning = opts.planning ?? !!this.store.read<{ planning?: boolean }>('engine.json')?.planning;
     if (!saved) this.store.write('show.json', show, true);
   }
 
@@ -120,7 +125,7 @@ export class Engine extends EventEmitter {
 
   private configureOutputs() {
     this.slots.clear();
-    const universes = this.show.universes.slice(0, MAX_UNIVERSES).map((u, i) => { this.slots.set(u.id, i); return { id: u.id, slot: i, outputs: u.outputs, enabled: u.enabled }; });
+    const universes = this.show.universes.slice(0, MAX_UNIVERSES).map((u, i) => { this.slots.set(u.id, i); return { id: u.id, slot: i, outputs: this.planning ? [{ type: 'sim' as const }] : u.outputs, enabled: u.enabled }; });
     this.worker?.postMessage({ t: 'config', cfg: { universes, fps: this.show.settings.fps } });
   }
 
@@ -207,8 +212,14 @@ export class Engine extends EventEmitter {
   async info(withPorts = false): Promise<EngineInfo> {
     return {
       version: VERSION, update: this.updater.status, host: os.hostname(), uptime: Math.round((Date.now() - this.started) / 1000), fps: this.measuredFps,
-      outputs: this.outputs, dataDir: this.opts.dataDir, serialPorts: withPorts ? await listSerialPorts() : undefined,
+      outputs: this.outputs, dataDir: this.opts.dataDir, planning: this.planning, serialPorts: withPorts ? await listSerialPorts() : undefined,
     };
+  }
+
+  /** The show as a file to take to another engine, stamped with where and how it was made. */
+  exportShow(): Show {
+    const offline = this.planning || this.show.universes.every(u => u.outputs.every(o => o.type === 'sim' || o.type === 'none'));
+    return { ...this.show, exportInfo: { at: new Date().toISOString(), host: os.hostname(), engineVersion: VERSION, offline } };
   }
 
   // ---------- commands ----------
@@ -344,6 +355,22 @@ export class Engine extends EventEmitter {
       case 'show.replace': this.show = normalizeShow(cmd.show); this.live = emptyLive(); this.mixer.rawOverrides.clear(); this.showChanged(true); break;
       case 'show.reset': this.show = cmd.template === 'venue' ? venueShow() : emptyShow(); this.live = emptyLive(); this.showChanged(true); break;
       case 'output.restart': this.configureOutputs(); break;
+      // ----- plan away from the venue -----
+      case 'show.check': return checkIncomingShow(normalizeShow(cmd.show), this.show, { keepOutputs: cmd.keepOutputs });
+      case 'show.import': {
+        const incoming = normalizeShow(cmd.show);
+        const check = checkIncomingShow(incoming, this.show, { keepOutputs: cmd.keepOutputs });
+        this.show = normalizeShow(mergeIncomingShow(incoming, this.show, { keepOutputs: cmd.keepOutputs, keepPatch: cmd.keepPatch }));
+        this.live = emptyLive(); this.mixer.rawOverrides.clear();
+        this.showChanged(true);
+        return check;
+      }
+      case 'plan.set':
+        this.planning = !!cmd.on;
+        try { this.store.write('engine.json', { planning: this.planning }); } catch (e) { console.error('[store] engine settings save failed', e); }
+        this.configureOutputs();
+        this.emit('info-changed');
+        break;
       // ----- "What is this light?" wizard -----
       case 'wizard.start':
         this.wizard = new WizardSession({ universe: cmd.universe, address: cmd.address ?? 1, channels: cmd.channels }, now);

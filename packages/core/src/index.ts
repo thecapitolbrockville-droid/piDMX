@@ -11,3 +11,5 @@ export * from './validate.js';
 export * from './diffusion.js';
 export * from './cues.js';
 export * from './game.js';
+export * from './photo.js';
+export * from './showcheck.js';

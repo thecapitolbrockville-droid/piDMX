@@ -38,6 +38,7 @@ export function normalizeShow(input: unknown): Show {
     phone: o.phone && typeof o.phone === 'object' ? { pages: arr((o.phone as any).pages, base.phone.pages), liveGroups: arr((o.phone as any).liveGroups), pin: (o.phone as any).pin || undefined } : base.phone,
     stage: o.stage,
     game: normalizeGame((o as any).game),
+    exportInfo: o.exportInfo && typeof o.exportInfo === 'object' ? { ...(o.exportInfo as any), at: String((o.exportInfo as any).at ?? '') } : undefined,
     settings: { ...base.settings, ...(o.settings ?? {}) },
   };
   show.settings.fps = Math.max(10, Math.min(44, Number(show.settings.fps) || 40));

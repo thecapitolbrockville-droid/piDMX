@@ -48,6 +48,12 @@ export type Command =
   | { op: 'show.set'; key: ShowKey; value: unknown }
   | { op: 'show.replace'; show: Show }
   | { op: 'show.reset'; template: 'venue' | 'empty' }
+  /** Check a show file against this venue before loading it (returns a ShowCheck). */
+  | { op: 'show.check'; show: Show; keepOutputs?: boolean }
+  /** Load a show file, keeping this venue's outputs and (optionally) its addresses. */
+  | { op: 'show.import'; show: Show; keepOutputs?: boolean; keepPatch?: boolean }
+  /** Planning mode: every output goes to the simulator, so a show can be programmed with no lights connected. */
+  | { op: 'plan.set'; on: boolean }
   | { op: 'output.restart' }
   | { op: 'wizard.start'; universe: number; address?: number; channels?: number }
   | { op: 'wizard.answer'; answer: WizardAnswer; description?: string }
@@ -105,6 +111,8 @@ export interface EngineInfo {
   fps: number;
   outputs: OutputStatus[];
   dataDir: string;
+  /** Planning mode is on: nothing is sent to real lights, the 3D view shows the show. */
+  planning?: boolean;
   serialPorts?: { path: string; manufacturer?: string; vendorId?: string; productId?: string }[];
 }
 
@@ -132,7 +140,7 @@ export interface GameLogEntry {
 }
 
 export const SETUP_ONLY: ReadonlySet<Command['op']> = new Set([
-  'programmer.set', 'programmer.clear', 'programmer.record', 'console.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset',
+  'programmer.set', 'programmer.clear', 'programmer.record', 'console.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset', 'show.check', 'show.import', 'plan.set',
   'output.restart', 'update.check', 'update.download', 'update.install', 'update.cancel', 'update.rollback', 'update.settings', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch', 'library.search', 'game.event',
 ]);
 /** The phone may answer the wizard (spec 4.4, "answer from phone") but nothing else in setup. */

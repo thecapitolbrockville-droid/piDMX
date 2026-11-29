@@ -49,7 +49,7 @@ tr.sel td { background: #ffb34712; }
 .field > span { color: var(--muted); }
 
 /* ---------- Setup (PC) ---------- */
-.setup { display: grid; grid-template-rows: auto auto 1fr; height: 100vh; }
+.setup { display: grid; grid-template-rows: auto auto auto 1fr; height: 100vh; }
 .topbar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .brand { font-weight: 600; letter-spacing: .02em; } .brand b { color: var(--accent); }
 .tabs { display: flex; gap: 2px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
@@ -128,3 +128,28 @@ table.cues tr.sel td { background: color-mix(in srgb, var(--accent) 18%, transpa
 .strip.master .track { width: 56px; }
 .gopad.active { border-color: #2fa35a; }
 @media (max-width: 600px) { .strip { flex-basis: 72px; } .strip .track { height: 150px; } }
+/* plan away from the venue */
+.planbar { background: #3a2a0e; color: #ffd9a0; border-bottom: 1px solid #6b4a14; padding: 6px 16px; font-size: 13px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.planbar button { padding: 2px 10px; font-size: 12px; }
+.tag.plan { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+ol.steps { margin: 0; padding-left: 20px; color: var(--muted); font-size: 13px; } ol.steps li { margin: 3px 0; } ol.steps b { color: var(--fg); font-weight: 500; }
+.checksum { margin: 0; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); }
+.checksum.good { border-color: #2c5a40; background: #10241a; } .checksum.mid { border-color: #6b4a14; background: #2a1f0c; } .checksum.bad { border-color: #5a2a26; background: #2a1210; }
+ul.checklist { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow: auto; font-size: 13px; }
+ul.checklist li { display: flex; gap: 8px; padding: 4px 0; border-bottom: 1px solid #1b2028; }
+ul.checklist .ico { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--panel3); }
+ul.checklist .lvl-error .ico { background: var(--warn); color: #fff; } ul.checklist .lvl-warn .ico { background: var(--accent); color: #1a1205; } ul.checklist .lvl-ok .ico { background: var(--ok); color: #0a1a10; } ul.checklist .lvl-info .ico { color: var(--measure); }
+/* photo to scene */
+.photo-drop { border: 2px dashed var(--line); border-radius: 8px; padding: 18px; text-align: center; color: var(--muted); cursor: pointer; }
+.photo-drop.over { border-color: var(--accent); color: var(--accent); }
+.photo-wrap { position: relative; } .photo-wrap canvas, .photo-wrap video { display: block; width: 100%; height: auto; border-radius: 6px; background: #000; }
+.photo-dot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #000a; pointer-events: none; }
+.palette { display: flex; gap: 6px; flex-wrap: wrap; }
+.palette .pc { display: flex; flex-direction: column; align-items: center; gap: 3px; font: 11px var(--mono); color: var(--muted); }
+.palette .pc .sw { width: 46px; height: 46px; border-radius: 8px; border: 1px solid #0006; position: relative; overflow: hidden; padding: 0; }
+.palette .pc .sw input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.palette .pc.off .sw { opacity: .25; }
+.planmap { width: 100%; aspect-ratio: 2.6; background: #07090c; border: 1px solid var(--line); border-radius: 6px; display: block; }
+.assign { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; font-size: 12px; }
+.assign span { display: flex; gap: 6px; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.checkrow { display: grid; grid-template-columns: auto 1fr; gap: 8px; align-items: start; cursor: pointer; font-size: 13px; } .checkrow input { margin-top: 3px; }
