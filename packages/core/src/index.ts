@@ -12,3 +12,6 @@ export * from './beat.js';
 export * from './schedule.js';
 export * from './diffusion.js';
 export * from './cues.js';
+export * from './game.js';
+export * from './photo.js';
+export * from './showcheck.js';

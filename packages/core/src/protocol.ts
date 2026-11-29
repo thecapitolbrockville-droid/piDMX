@@ -4,10 +4,12 @@
 
 import type { LiveGroupOverride, LiveState, MusicSource, OutputStatus, Show } from './types.js';
 import type { WizardAnswer, WizardState } from './wizard.js';
+import type { GameEvent } from './game.js';
 
-export type ClientRole = 'setup' | 'play' | 'viz';
+/** 'game' = a scoring or booking system: it may only send game events. */
+export type ClientRole = 'setup' | 'play' | 'viz' | 'game';
 
-export type ShowKey = 'name' | 'profiles' | 'universes' | 'fixtures' | 'groups' | 'scenes' | 'chases' | 'cueLists' | 'phone' | 'stage' | 'settings' | 'modes' | 'schedule' | 'music';
+export type ShowKey = 'name' | 'profiles' | 'universes' | 'fixtures' | 'groups' | 'scenes' | 'chases' | 'cueLists' | 'phone' | 'stage' | 'game' | 'settings' | 'modes' | 'schedule' | 'music';
 
 export type Command =
   | { op: 'scene.toggle'; id: string }
@@ -34,6 +36,8 @@ export type Command =
   | { op: 'overrides.clear' }
   | { op: 'blackout'; on: boolean }
   | { op: 'flashAll'; on: boolean }
+  | { op: 'game.event'; event: GameEvent }
+  | { op: 'game.clear'; lane?: number }
   // music sync (phone can use these)
   | { op: 'music.set'; on?: boolean; source?: MusicSource; pulse?: boolean; bpm?: number }
   | { op: 'music.tap' }
@@ -55,6 +59,12 @@ export type Command =
   | { op: 'show.set'; key: ShowKey; value: unknown }
   | { op: 'show.replace'; show: Show }
   | { op: 'show.reset'; template: 'venue' | 'empty' }
+  /** Check a show file against this venue before loading it (returns a ShowCheck). */
+  | { op: 'show.check'; show: Show; keepOutputs?: boolean }
+  /** Load a show file, keeping this venue's outputs and (optionally) its addresses. */
+  | { op: 'show.import'; show: Show; keepOutputs?: boolean; keepPatch?: boolean }
+  /** Planning mode: every output goes to the simulator, so a show can be programmed with no lights connected. */
+  | { op: 'plan.set'; on: boolean }
   | { op: 'output.restart' }
   | { op: 'wizard.start'; universe: number; address?: number; channels?: number }
   | { op: 'wizard.answer'; answer: WizardAnswer; description?: string }
@@ -80,7 +90,8 @@ export type Command =
   | { op: 'music.devices' };
 
 export type ClientMessage =
-  | { t: 'hello'; role: ClientRole; pin?: string; dmx?: boolean; fps?: number }
+  | { t: 'hello'; role: ClientRole; pin?: string; key?: string; dmx?: boolean; fps?: number }
+  | { t: 'event'; id?: number; event: GameEvent | GameEvent[] }
   | { t: 'cmd'; id?: number; cmd: Command }
   | { t: 'ping'; ts: number };
 
@@ -112,6 +123,8 @@ export interface EngineInfo {
   fps: number;
   outputs: OutputStatus[];
   dataDir: string;
+  /** Planning mode is on: nothing is sent to real lights, the 3D view shows the show. */
+  planning?: boolean;
   serialPorts?: { path: string; manufacturer?: string; vendorId?: string; productId?: string }[];
   /** engine clock as ms epoch, so screens can show the schedule's "now" */
   now?: number;
@@ -128,11 +141,23 @@ export type ServerMessage =
   | { t: 'wizard'; wizard: (WizardState & { summary: string; value: number; sweepStep: number }) | null }
   | { t: 'ack'; id?: number; ok: boolean; error?: string; result?: unknown }
   | { t: 'pong'; ts: number; now: number }
-  | { t: 'toast'; message: string };
+  | { t: 'toast'; message: string }
+  | { t: 'gameEvent'; entry: GameLogEntry }
+  | { t: 'gameLog'; log: GameLogEntry[] };
+
+/** One line of the event log on the setup screen. */
+export interface GameLogEntry {
+  at: number;
+  event: GameEvent;
+  /** What piDMX did, in plain words. Empty = no rule matched. */
+  did: string[];
+  /** Set when the event was refused or ignored. */
+  note?: string;
+}
 
 export const SETUP_ONLY: ReadonlySet<Command['op']> = new Set([
-  'programmer.set', 'programmer.clear', 'programmer.record', 'console.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset',
-  'output.restart', 'update.check', 'update.download', 'update.install', 'update.cancel', 'update.rollback', 'update.settings', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch', 'library.search', 'music.devices',
+  'programmer.set', 'programmer.clear', 'programmer.record', 'console.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset', 'show.check', 'show.import', 'plan.set',
+  'output.restart', 'update.check', 'update.download', 'update.install', 'update.cancel', 'update.rollback', 'update.settings', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch', 'library.search', 'game.event', 'music.devices',
 ]);
 /** The phone may answer the wizard (spec 4.4, "answer from phone") but nothing else in setup. */
 export const WIZARD_PHONE_OPS: ReadonlySet<Command['op']> = new Set(['wizard.answer', 'wizard.mark', 'wizard.finishRanges', 'wizard.lightBack', 'wizard.replay', 'wizard.hold', 'wizard.stop', 'wizard.resume']);

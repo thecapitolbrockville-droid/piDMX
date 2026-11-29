@@ -3,6 +3,7 @@
 import { obeyButton, pad3, type OutputConfig, type UniverseConfig } from '@pidmx/core';
 import { download, h, modal, pickFile, toast } from '../ui.js';
 import { field } from './patch.js';
+import { planCard } from './plan.js';
 import { client, refresh, run, setShow, show } from './state.js';
 
 let monU = 1;
@@ -128,14 +129,7 @@ export function showTab(): Node {
       field('DMX frames/s', h('input', { type: 'number', min: 10, max: 44, value: s.settings.fps, onchange: (e: Event) => setShow('settings', { ...s.settings, fps: Number((e.target as HTMLInputElement).value) }) })),
       field('Default fade (s)', h('input', { type: 'number', min: 0, step: 0.1, value: s.settings.defaultFade, onchange: (e: Event) => setShow('settings', { ...s.settings, defaultFade: Number((e.target as HTMLInputElement).value) }) })),
       h('p', { class: 'muted' }, 'Everything saves on the engine automatically (and survives a power cut). The last 20 versions are kept as backups.')),
-    h('div', { class: 'card col' }, h('h3', null, 'Move a show between the Pi and a PC'),
-      h('div', { class: 'row' },
-        h('button', { onclick: () => download(`${s.name.replace(/[^\w -]/g, '')}.pidmx.json`, JSON.stringify(s, null, 1)) }, 'Download show file'),
-        h('button', { onclick: async () => {
-          const f = await pickFile('.json,application/json'); if (!f) return;
-          if (!confirm(`Replace the current show with ${f.name}?`)) return;
-          try { await run(client.cmd({ op: 'show.replace', show: JSON.parse(await f.text()) }), 'Show loaded'); } catch (e) { toast((e as Error).message); }
-        } }, 'Open show file...'))),
+    planCard(),
     h('div', { class: 'card col' }, h('h3', null, 'Start over'),
       h('div', { class: 'row' },
         h('button', { onclick: () => { if (confirm('Replace the show with the axe venue starting show (Curt\'s patch)?')) run(client.cmd({ op: 'show.reset', template: 'venue' }), 'Loaded the venue show'); } }, 'Axe venue starting show'),

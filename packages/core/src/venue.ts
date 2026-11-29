@@ -2,6 +2,7 @@
 // Used as the starting show the first time the engine runs.
 
 import { colorToChannelValues } from './color.js';
+import { defaultGameConfig, emptyGameConfig } from './game.js';
 import { ProfileRegistry } from './profiles.js';
 import type { FixtureProfile, Group, MusicSettings, PatchedFixture, ScheduleSettings, Scene, SceneValue, Show } from './types.js';
 
@@ -123,6 +124,7 @@ export function venueShow(): Show {
       ],
       liveGroups: ['g-lane-lights', 'g-seating', 'g-uv', 'g-reception', 'g-wall', ...lanes.map(n => `g-lane${n}`)],
     },
+    game: defaultGameConfig({ fixtures }),
     settings: { fps: 40, defaultFade: 2 },
     // Open / Closed / Party, and a starting schedule that is OFF until the hours are confirmed
     modes: [
@@ -154,6 +156,7 @@ export function emptyShow(name = 'New show'): Show {
     universes: [{ id: 1, name: 'Universe 1', outputs: [{ type: 'sim' }], enabled: true }],
     fixtures: [], groups: [], scenes: [], chases: [], cueLists: [],
     phone: { pages: [{ name: 'Page 1', pads: [], faders: [{ master: true }] }], liveGroups: [] },
+    game: emptyGameConfig(),
     settings: { fps: 40, defaultFade: 2 },
   };
 }

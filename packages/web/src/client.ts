@@ -1,6 +1,6 @@
 // Connection to the engine. Reconnects by itself; the engine keeps the lights going meanwhile.
 
-import { unb64, type ClientRole, type Command, type EngineInfo, type LiveState, type ServerMessage, type Show, type WizardState } from '@pidmx/core';
+import { unb64, type ClientRole, type Command, type EngineInfo, type GameLogEntry, type LiveState, type ServerMessage, type Show, type WizardState } from '@pidmx/core';
 
 export type WizardView = (WizardState & { summary: string; value: number; sweepStep: number }) | null;
 
@@ -9,6 +9,8 @@ export class EngineClient {
   live: LiveState | null = null;
   info: EngineInfo | null = null;
   wizard: WizardView = null;
+  /** Recent game events (setup screen only), newest last. */
+  gameLog: GameLogEntry[] = [];
   frames = new Map<number, Uint8Array>();
   connected = false;
   needPin = false;
@@ -26,7 +28,7 @@ export class EngineClient {
     this.connect();
   }
 
-  on(ev: 'show' | 'live' | 'info' | 'wizard' | 'dmx' | 'status' | 'toast', fn: (arg?: any) => void) {
+  on(ev: 'show' | 'live' | 'info' | 'wizard' | 'dmx' | 'status' | 'toast' | 'game', fn: (arg?: any) => void) {
     if (!this.listeners.has(ev)) this.listeners.set(ev, new Set());
     this.listeners.get(ev)!.add(fn);
     return () => this.listeners.get(ev)!.delete(fn);
@@ -67,6 +69,8 @@ export class EngineClient {
       case 'dmx': { const f = unb64(m.data); this.frames.set(m.u, f); this.emit('dmx', m.u); break; }
       case 'pong': this.clockOffset = m.now - (m.ts + Date.now()) / 2; break;
       case 'toast': this.emit('toast', m.message); break;
+      case 'gameLog': this.gameLog = m.log; this.emit('game'); break;
+      case 'gameEvent': this.gameLog = [...this.gameLog, m.entry].slice(-60); this.emit('game', m.entry); break;
       case 'ack': {
         const p = m.id !== undefined ? this.pending.get(m.id) : undefined;
         if (p) { this.pending.delete(m.id!); m.ok ? p.res(m.result) : p.rej(new Error(m.error || 'Failed')); }

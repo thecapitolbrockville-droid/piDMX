@@ -6,7 +6,8 @@
 // the master and group faders scale their colour channels instead.
 
 import { pulseFactor } from './beat.js';
-import { colorToChannelValues, isColor } from './color.js';
+import { colorToChannelValues, isColor, rgbToHex } from './color.js';
+import { effectLook } from './game.js';
 import { ProfileRegistry } from './profiles.js';
 import { diffusionChannel, diffusionToDmx } from './diffusion.js';
 import type { ActiveScene, ChannelDef, ChannelType, LiveState, MusicLive, PatchedFixture, RunningChase, RunningCueList, Scene, Show } from './types.js';
@@ -32,7 +33,7 @@ export function emptyMusicLive(): MusicLive {
 }
 
 export function emptyLive(): LiveState {
-  return { scenes: [], chases: [], cueLists: [], master: 1, groupLevels: {}, blackout: false, flashAll: false, groupOverrides: {}, programmer: {}, highlight: [], seqCounter: 0, music: emptyMusicLive(), scheduleHold: false };
+  return { scenes: [], chases: [], cueLists: [], master: 1, groupLevels: {}, blackout: false, flashAll: false, groupOverrides: {}, programmer: {}, highlight: [], effects: [], seqCounter: 0, music: emptyMusicLive(), scheduleHold: false };
 }
 
 export function sceneLevel(s: ActiveScene, scene: Scene | undefined, now: number): number {
@@ -189,7 +190,7 @@ export class Mixer {
   }
 
   /** Compute all universes. Returns the frames and the ids of scenes whose fade-out has finished. */
-  compute(live: LiveState, now: number): { frames: Map<number, Uint8Array>; finished: string[] } {
+  compute(live: LiveState, now: number): { frames: Map<number, Uint8Array>; finished: string[]; finishedFx: string[] } {
     const frames = new Map<number, Uint8Array>();
     for (const u of this.universes) frames.set(u, new Uint8Array(512));
     const finished: string[] = [];
@@ -208,6 +209,16 @@ export class Mixer {
     for (const c of live.chases) { const l = this.chaseLayer(c, now, beatSync); if (l) layers.push(l); }
     for (const c of live.cueLists ?? []) { const l = this.cueLayer(c, now); if (l) layers.push(l); }
     layers.sort((a, b) => a.seq - b.seq);
+
+    // game effects: holds underneath, one-shot effects on top, newest wins
+    const finishedFx: string[] = [];
+    const fxBy = new Map<string, { r: number; g: number; b: number; level: number }>();
+    const fxList = [...(live.effects ?? [])].sort((a, b) => (a.kind === 'hold' ? 0 : 1) - (b.kind === 'hold' ? 0 : 1) || a.seq - b.seq);
+    for (const fx of fxList) {
+      const look = effectLook(fx, now);
+      if (look === 'done') { finishedFx.push(fx.id); continue; }
+      for (const id of fx.fixtureIds) fxBy.set(id, { ...look.color, level: look.level });
+    }
 
     const highlight = new Set(live.highlight);
     // pulse on the beat (music sync)
@@ -235,6 +246,8 @@ export class Mixer {
       const con = this.consoleFor(live, L);
       const conVals = con ? this.consoleValues(live, L) : null;
       const soloOut = !this.inSolo(live, L);
+      const fx = fxBy.get(id);
+      const fxVals = fx ? colorToChannelValues(rgbToHex(fx), L.channels.map(c => ({ name: c.name, type: c.def.type }))) : null;
       for (const c of L.channels) {
         const t = c.def.type;
         let v = c.def.default ?? 0;
@@ -251,6 +264,11 @@ export class Mixer {
             else if (!L.hasDimmer && isColor(t)) v = v * ovInt;   // virtual dimmer
           }
           if (conVals && c.name in conVals) v = t === 'intensity' ? Math.max(v, conVals[c.name]) : conVals[c.name];
+          if (fx && fxVals) {
+            if (t === 'intensity') v = 255 * fx.level;
+            else if (isColor(t)) v = (fxVals[c.name] ?? 0) * (L.hasDimmer ? 1 : fx.level);
+            else if (t === 'strobe' || t === 'program' || t === 'sound' || t === 'colorMacro') v = c.def.default ?? 0;
+          }
           if (t === 'intensity' || (!L.hasDimmer && isColor(t))) v *= factor;
           if (soloOut && (t === 'intensity' || (!L.hasDimmer && isColor(t)))) v = 0;
           if (prog && c.name in prog) v = prog[c.name];
@@ -268,6 +286,6 @@ export class Mixer {
       if (!f) { f = new Uint8Array(512); frames.set(u, f); }
       for (const [i, v] of m) f[i] = v;
     }
-    return { frames, finished };
+    return { frames, finished, finishedFx };
   }
 }
