@@ -41,7 +41,7 @@ const out = path.join(root, 'build', 'release');
 const app = path.join(out, 'app');
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(app, 'engine'), { recursive: true });
-for (const f of ['engine.js', 'output-worker.js']) fs.copyFileSync(path.join(root, 'packages/engine/dist', f), path.join(app, 'engine', f));
+for (const f of ['engine.js', 'output-worker.js', 'audio-worker.js']) fs.copyFileSync(path.join(root, 'packages/engine/dist', f), path.join(app, 'engine', f));
 fs.cpSync(path.join(root, 'packages/web/dist'), path.join(app, 'web'), { recursive: true });
 fs.cpSync(path.join(root, 'packages/engine/library'), path.join(app, 'library'), { recursive: true });
 fs.copyFileSync(path.join(root, 'deploy/launcher.mjs'), path.join(app, 'launcher.mjs'));

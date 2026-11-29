@@ -15,6 +15,9 @@ import { planBanner, planning } from './plan.js';
 import { programTab, updateProgramLive } from './program.js';
 import { client, setRerender } from './state.js';
 import { updateWizard, wizardTab } from './wizard.js';
+import { musicTab, setMusicRerender, updateMusicLive } from './music.js';
+import { scheduleTab, updateScheduleLive } from './schedule.js';
+import { runBeatLights } from '../beat.js';
 
 const TABS: { id: string; label: string; render: () => Node }[] = [
   { id: 'console', label: 'Console', render: consoleTab },
@@ -23,6 +26,8 @@ const TABS: { id: string; label: string; render: () => Node }[] = [
   { id: 'patch', label: 'Patch', render: patchTab },
   { id: 'groups', label: 'Groups', render: groupsTab },
   { id: 'chases', label: 'Chases', render: chasesTab },
+  { id: 'music', label: 'Music sync', render: musicTab },
+  { id: 'schedule', label: 'Modes & schedule', render: scheduleTab },
   { id: 'cues', label: 'Cue lists', render: cuesTab },
   { id: 'phone', label: 'Phone screen', render: phoneTab },
   { id: 'game', label: 'Game lighting', render: gameTab },
@@ -68,12 +73,19 @@ function topbar() {
 function onLive() {
   if (!pageEl) return;
   updateProgramLive(pageEl);
+  const cur = tabId();
+  if (cur === 'music') updateMusicLive(pageEl);
+  if (cur === 'schedule') updateScheduleLive(pageEl);
   if (tabId() === 'cues') updateCuesLive(pageEl);
   if (tabId() === 'console') updateConsoleLive(pageEl);
   const bo = document.getElementById('topBo'); if (bo) bo.className = client.live?.blackout ? 'stop' : '';
 }
 
 setRerender(render);
+setMusicRerender(render);
+runBeatLights(client);
+// keep the schedule clock ticking on screen
+setInterval(() => { if (pageEl && tabId() === 'schedule') updateScheduleLive(pageEl); }, 5000);
 client.on('show', render);
 client.on('status', render);
 client.on('live', onLive);

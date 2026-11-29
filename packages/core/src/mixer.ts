@@ -5,11 +5,12 @@
 // Fixtures with no dimmer channel (cheap 3ch RGB) get a "virtual dimmer":
 // the master and group faders scale their colour channels instead.
 
+import { pulseFactor } from './beat.js';
 import { colorToChannelValues, isColor, rgbToHex } from './color.js';
 import { effectLook } from './game.js';
 import { ProfileRegistry } from './profiles.js';
 import { diffusionChannel, diffusionToDmx } from './diffusion.js';
-import type { ActiveScene, ChannelDef, ChannelType, LiveState, PatchedFixture, RunningChase, RunningCueList, Scene, Show } from './types.js';
+import type { ActiveScene, ChannelDef, ChannelType, LiveState, MusicLive, PatchedFixture, RunningChase, RunningCueList, Scene, Show } from './types.js';
 
 export interface FixtureLayout {
   fixture: PatchedFixture;
@@ -27,8 +28,12 @@ const key = (fixtureId: string, channel: string) => fixtureId + '\u0000' + chann
 const HTP_TYPES: ReadonlySet<ChannelType> = new Set(['intensity']);
 const BLACKOUT_TYPES = (t: ChannelType) => t === 'intensity' || isColor(t) || t === 'generic' || t === 'strobe' || t === 'program' || t === 'fog';
 
+export function emptyMusicLive(): MusicLive {
+  return { on: false, source: 'tap', bpm: 0, lastBeat: 0, beats: 0, confidence: 0, level: 0, pulse: false, listening: false, status: '' };
+}
+
 export function emptyLive(): LiveState {
-  return { scenes: [], chases: [], cueLists: [], master: 1, groupLevels: {}, blackout: false, flashAll: false, groupOverrides: {}, programmer: {}, highlight: [], effects: [], seqCounter: 0 };
+  return { scenes: [], chases: [], cueLists: [], master: 1, groupLevels: {}, blackout: false, flashAll: false, groupOverrides: {}, programmer: {}, highlight: [], effects: [], seqCounter: 0, music: emptyMusicLive(), scheduleHold: false };
 }
 
 export function sceneLevel(s: ActiveScene, scene: Scene | undefined, now: number): number {
@@ -132,7 +137,7 @@ export class Mixer {
   }
   scene(id: string) { return this.scenes.get(id); }
 
-  private chaseLayer(rc: RunningChase, now: number): Layer | null {
+  private chaseLayer(rc: RunningChase, now: number, beatSync: boolean): Layer | null {
     const chase = this.show.chases.find(c => c.id === rc.id);
     if (!chase || !chase.steps.length) return null;
     const n = chase.steps.length;
@@ -155,7 +160,20 @@ export class Mixer {
       const rnd = (k: number) => Math.abs(Math.sin(k * 12.9898 + rc.started * 0.001) * 43758.5453) % 1;
       cur = Math.floor(rnd(slot) * n); prev = Math.floor(rnd(slot - 1) * n);
     }
-    const fade = Math.min(chase.steps[cur].fade / rc.speed, durOf(cur));
+    const onBeat = chase.sync === 'beat' && beatSync;
+    if (onBeat) {
+      // music sync: the engine moves beatStep on the beat; we only work out which scene and the crossfade
+      const k = rc.beatStep ?? 0;
+      pos = ((k % order.length) + order.length) % order.length;
+      cur = order[pos]; prev = order[(pos - 1 + order.length) % order.length];
+      if (chase.direction === 'random') {
+        const rnd = (x: number) => Math.abs(Math.sin(x * 12.9898 + rc.started * 0.001) * 43758.5453) % 1;
+        cur = Math.floor(rnd(k) * n); prev = Math.floor(rnd(k - 1) * n);
+      }
+      t = rc.beatAt ? (now - rc.beatAt) / 1000 : 1e9;
+      if (k === 0) t = 1e9;   // the first step appears straight away
+    }
+    const fade = onBeat ? chase.steps[cur].fade : Math.min(chase.steps[cur].fade / rc.speed, durOf(cur));
     const p = fade > 0 ? Math.min(1, t / fade) : 1;
     const a = this.sceneMaps.get(chase.steps[prev].sceneId) ?? new Map();
     const b = this.sceneMaps.get(chase.steps[cur].sceneId) ?? new Map();
@@ -187,7 +205,8 @@ export class Mixer {
       for (const [k, v] of m) values.set(k, { v, l: 1 });
       layers.push({ seq: s.seq, level, values });
     }
-    for (const c of live.chases) { const l = this.chaseLayer(c, now); if (l) layers.push(l); }
+    const beatSync = !!live.music?.on;
+    for (const c of live.chases) { const l = this.chaseLayer(c, now, beatSync); if (l) layers.push(l); }
     for (const c of live.cueLists ?? []) { const l = this.cueLayer(c, now); if (l) layers.push(l); }
     layers.sort((a, b) => a.seq - b.seq);
 
@@ -202,6 +221,11 @@ export class Mixer {
     }
 
     const highlight = new Set(live.highlight);
+    // pulse on the beat (music sync)
+    const ms = this.show.music;
+    const pulse = live.music?.on && live.music.pulse && ms ? pulseFactor(now, live.music.lastBeat, ms.pulseDepth, ms.pulseDecay) : 1;
+    const pulseAll = !ms?.pulseGroups.length;
+    const pulseGroups = new Set(ms?.pulseGroups ?? []);
     for (const L of this.layouts) {
       const frame = frames.get(L.universe)!;
       const id = L.fixture.id;
@@ -215,7 +239,8 @@ export class Mixer {
       }
       const ovColorVals = ovColor ? colorToChannelValues(ovColor, L.channels.map(c => ({ name: c.name, type: c.def.type }))) : null;
       const gate = strobeHz > 0 ? ((now * strobeHz / 1000) % 1 < 0.35 ? 1 : 0) : 1;
-      const factor = live.master * groupFactor * gate;
+      const pf = pulse !== 1 && (pulseAll || L.groups.some(g => pulseGroups.has(g))) ? pulse : 1;
+      const factor = live.master * groupFactor * gate * pf;
       const prog = live.programmer[id];
       // control board: brings the light up on top of scenes (intensity: highest wins; colour: the board's while its fader is up)
       const con = this.consoleFor(live, L);

@@ -4,7 +4,7 @@
 import { colorToChannelValues } from './color.js';
 import { defaultGameConfig, emptyGameConfig } from './game.js';
 import { ProfileRegistry } from './profiles.js';
-import type { FixtureProfile, Group, PatchedFixture, Scene, SceneValue, Show } from './types.js';
+import type { FixtureProfile, Group, MusicSettings, PatchedFixture, ScheduleSettings, Scene, SceneValue, Show } from './types.js';
 
 export const WALL_LIGHT_PROFILE: FixtureProfile = {
   id: 'venue-wall-light-12led-8ch',
@@ -104,7 +104,10 @@ export function venueShow(): Show {
     universes: [{ id: 1, name: 'Universe 1', outputs: [{ type: 'sim' }], enabled: true }],
     fixtures, groups, scenes,
     chases: [{ id: 'c-rainbow', name: 'Rainbow lanes', direction: 'forward', color: '#ffb347',
-      steps: ['s-red', 's-party', 's-blue'].map(sceneId => ({ sceneId, hold: 2, fade: 1 })) }],
+      steps: ['s-red', 's-party', 's-blue'].map(sceneId => ({ sceneId, hold: 2, fade: 1 })) },
+      // steps on the music beat (one step per bar of 4 beats)
+      { id: 'c-beat', name: 'Party to the beat', direction: 'forward', color: '#ff00c8', sync: 'beat', beatsPerStep: 4,
+        steps: ['s-party', 's-blue', 's-red', 's-party'].map(sceneId => ({ sceneId, hold: 2, fade: 0.15 })) }],
     cueLists: [{ id: 'q-evening', name: 'Evening', color: '#ffb347', cues: [
       { id: 'q1', name: 'Doors open', sceneId: 's-house', fade: 3 },
       { id: 'q2', name: 'Game time', sceneId: 's-lanes-white', fade: 2, note: 'When everyone is at their lane' },
@@ -115,7 +118,7 @@ export function venueShow(): Show {
     ] }],
     phone: {
       pages: [
-        { name: 'Looks', pads: [...scenes.slice(0, 5).map(s => ({ sceneId: s.id })), { chaseId: 'c-rainbow' }, { cueListId: 'q-evening' }],
+        { name: 'Looks', pads: [...scenes.slice(0, 5).map(s => ({ sceneId: s.id })), { chaseId: 'c-rainbow' }, { chaseId: 'c-beat' }, { cueListId: 'q-evening' }],
           faders: [{ master: true }, { groupId: 'g-lane-lights' }, { groupId: 'g-seating' }, { groupId: 'g-reception' }, { groupId: 'g-wall' }] },
         { name: 'Bullseye', pads: lanes.map(n => ({ sceneId: `s-celebrate-${n}` })), faders: [{ master: true }] },
       ],
@@ -123,11 +126,32 @@ export function venueShow(): Show {
     },
     game: defaultGameConfig({ fixtures }),
     settings: { fps: 40, defaultFade: 2 },
+    // Open / Closed / Party, and a starting schedule that is OFF until the hours are confirmed
+    modes: [
+      { id: 'm-open', name: 'Open', color: '#ffd9a0', scenes: ['s-lanes-white'], chases: [], clearOthers: true, master: 1, music: 'off' },
+      { id: 'm-party', name: 'Party', color: '#ff00c8', scenes: [], chases: ['c-beat'], clearOthers: true, master: 1, music: 'on' },
+      { id: 'm-closed', name: 'Closed', color: '#555b66', scenes: [], chases: [], clearOthers: true, music: 'off' },
+    ],
+    schedule: { ...defaultSchedule(), events: [
+      { id: 'e-open', modeId: 'm-open', days: [0, 1, 2, 3, 4, 5, 6], time: '11:00', enabled: true },
+      { id: 'e-party', modeId: 'm-party', days: [5, 6], time: '20:00', enabled: true },
+      { id: 'e-close', modeId: 'm-closed', days: [0, 1, 2, 3, 4, 5, 6], time: '23:30', enabled: true },
+    ] },
+    music: { ...defaultMusic(), pulseGroups: ['g-lane-lights'] },
   };
+}
+
+export function defaultMusic(): MusicSettings {
+  return { device: 'default', sensitivity: 0.5, minBpm: 70, maxBpm: 180, whenSilent: 'hold', offset: 0, pulseGroups: [], pulseDepth: 0.6, pulseDecay: 180 };
+}
+
+export function defaultSchedule(): ScheduleSettings {
+  return { enabled: false, timezone: 'America/Toronto', events: [], skipDates: [] };
 }
 
 export function emptyShow(name = 'New show'): Show {
   return {
+    modes: [], schedule: defaultSchedule(), music: defaultMusic(),
     format: 'pidmx-show', version: 1, name, profiles: [],
     universes: [{ id: 1, name: 'Universe 1', outputs: [{ type: 'sim' }], enabled: true }],
     fixtures: [], groups: [], scenes: [], chases: [], cueLists: [],

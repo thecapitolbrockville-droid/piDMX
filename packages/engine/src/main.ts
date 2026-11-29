@@ -37,7 +37,7 @@ const outputOverride = parseOutput(arg('output') ?? process.env.PIDMX_OUTPUT);
 const libraryDir = path.resolve(arg('library') ?? process.env.PIDMX_LIBRARY ?? path.join(here, '../library'));
 const updateFeed = arg('update-feed') ?? process.env.PIDMX_UPDATE_FEED;
 const planning = args.includes('--plan') || process.env.PIDMX_PLAN === '1' ? true : undefined;
-const engine = new Engine({ dataDir, outputOverride, libraryDir, updateFeed, planning, workerUrl: new URL('./output-worker.js', import.meta.url) });
+const engine = new Engine({ dataDir, outputOverride, libraryDir, updateFeed, planning, workerUrl: new URL('./output-worker.js', import.meta.url), audioWorkerUrl: new URL('./audio-worker.js', import.meta.url) });
 engine.start();
 startServer(engine, { port, webDir });
 

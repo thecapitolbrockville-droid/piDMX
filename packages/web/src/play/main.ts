@@ -1,7 +1,8 @@
 // Phone Play mode: runs the show, never sets it up (spec 6). One-handed, dark, big targets.
 
 import '../style.css';
-import { ANSWER_GROUPS, cueStatus, type Group, type LiveState, type PhoneFader, type PhonePad, type Show } from '@pidmx/core';
+import { ANSWER_GROUPS, cueStatus, DAY_NAMES, formatTime, localParts, nextOccurrence, type Group, type LiveState, type PhoneFader, type PhonePad, type Show } from '@pidmx/core';
+import { runBeatLights } from '../beat.js';
 import { EngineClient } from '../client.js';
 import { h, mount, toast } from '../ui.js';
 import { masterStrip, strip, updateBoard } from '../board.js';
@@ -9,6 +10,8 @@ import { masterStrip, strip, updateBoard } from '../board.js';
 const client = new EngineClient('play');
 const root = document.getElementById('app')!;
 let page = 0;
+/** built-in pages after the user's own: Modes and Music */
+let special: 'modes' | 'music' | null = null;
 let liveGroup: string | null = null;
 const SWATCHES = ['#ffffff', '#ffd9a0', '#ff1a10', '#ff7a00', '#ffe000', '#00ff40', '#00e0ff', '#1f4dff', '#7a00ff', '#ff00c8', '#ff4f8b', '#5a00ff', '#00ffb0', '#a0ff00', '#ffb347', '#000000'];
 
@@ -32,17 +35,24 @@ function render() {
   if (!show) return mount(root, h('div', { class: 'play' }, h('header', null, h('b', null, 'piDMX')), h('main', null, h('p', { class: 'muted' }, client.connected ? 'Loading...' : 'Connecting to piDMX...'))));
   const pages = show.phone.pages;
   if (page > pages.length) page = 0;
-  const board = page === pages.length;   // the last tab is always the Board
-  const pg = board ? undefined : pages[page];
+  const hasModes = show.phone.showModes !== false && show.modes.length > 0;
+  const hasMusic = show.phone.showMusic !== false;
+  if ((special === 'modes' && !hasModes) || (special === 'music' && !hasMusic)) special = null;
+  const board = !special && page === pages.length;   // the Board tab comes after the user's pages
+  const pg = special || board ? undefined : pages[page];
   mount(root, h('div', { class: 'play' },
     h('header', null,
       h('b', { style: 'color:var(--accent)' }, 'piDMX'), h('span', { class: 'muted grow' }, show.name),
+      hasModes ? h('span', { id: 'modeChip', class: 'chip', onclick: () => { special = 'modes'; render(); } }, modeChipText(show)) : null,
+      hasMusic ? h('span', { 'data-beatlight': '', title: 'Beat', style: 'width:12px;height:12px;border-radius:50%;background:var(--accent);opacity:.2' }) : null,
       h('span', { id: 'conn', class: 'dot ' + (client.connected ? 'ok' : 'bad'), title: client.connected ? 'Connected' : 'Offline' })),
     h('main', null,
       client.connected ? null : h('div', { class: 'offline' }, 'Reconnecting... the lights keep their last look.'),
-      h('div', { class: 'pages' }, pages.map((p, i) => h('button', { class: i === page ? 'on' : '', onclick: () => { page = i; render(); } }, p.name)),
-        h('button', { class: board ? 'on' : '', onclick: () => { page = pages.length; render(); } }, 'Board')),
-      board ? boardPage(show) : [
+      h('div', { class: 'pages' }, pages.map((p, i) => h('button', { class: !special && i === page ? 'on' : '', onclick: () => { page = i; special = null; render(); } }, p.name)),
+        hasModes ? h('button', { class: special === 'modes' ? 'on' : '', onclick: () => { special = 'modes'; render(); } }, 'Modes') : null,
+        hasMusic ? h('button', { class: special === 'music' ? 'on' : '', onclick: () => { special = 'music'; render(); } }, 'Music') : null,
+        h('button', { class: board ? 'on' : '', onclick: () => { page = pages.length; special = null; render(); } }, 'Board')),
+      special === 'modes' ? modesPage(show) : special === 'music' ? musicPage(show) : board ? boardPage(show) : [
         h('div', { class: 'pads' }, pg?.pads.map(p => padEl(show, p))),
         pg?.faders.length ? h('div', { class: 'faders' }, pg.faders.map(f => faderEl(show, f))) : null,
         liveControl(show)],
@@ -176,10 +186,88 @@ function updateLive() {
     (track.firstChild as HTMLElement).style.height = v * 100 + '%';
     (track.previousSibling as HTMLElement).textContent = Math.round(v * 100) + '%';
   });
+  const mc = document.getElementById('modeChip'); if (mc && client.show) mc.textContent = modeChipText(client.show);
+  root.querySelectorAll<HTMLElement>('[data-mode]').forEach(el => el.classList.toggle('active', live.mode?.id === el.dataset.mode));
+  const ms = document.getElementById('modeStatus'); if (ms && client.show) ms.replaceChildren(...modeStatus(client.show));
+  const hb = document.getElementById('holdBtn'); if (hb) { hb.classList.toggle('on', live.scheduleHold); hb.textContent = live.scheduleHold ? 'Holding this mode' : 'Hold this mode'; }
+  const mu = live.music;
+  const bpm = document.getElementById('mBpm'); if (bpm) bpm.textContent = mu.bpm ? mu.bpm.toFixed(0) : '--';
+  const mon = document.getElementById('mOn'); if (mon) { mon.classList.toggle('on', mu.on); mon.textContent = mu.on ? 'Music sync ON' : 'Music sync OFF'; }
+  const mp = document.getElementById('mPulse'); if (mp) { mp.classList.toggle('on', mu.pulse); mp.textContent = mu.pulse ? 'Pulse ON' : 'Pulse'; }
+  const mst = document.getElementById('mStatus'); if (mst) mst.textContent = musicStatus();
   updateCues();
   updateBoard(root, client.show, live);
   const dot = document.getElementById('conn');
   if (dot) dot.className = 'dot ' + (client.connected ? 'ok' : 'bad');
+}
+
+// ---------- Modes page ----------
+
+const engineNow = () => Date.now() + client.clockOffset;
+
+function modeChipText(show: Show) {
+  const m = show.modes.find(x => x.id === client.live?.mode?.id);
+  return m ? m.name : 'Mode';
+}
+
+function modeStatus(show: Show): Node[] {
+  const live = client.live, sch = show.schedule;
+  const cur = show.modes.find(x => x.id === live?.mode?.id);
+  const out: Node[] = [h('div', { style: 'font-size:18px' }, 'Now: ', h('b', { style: `color:${cur?.color ?? 'inherit'}` }, cur?.name ?? 'no mode'),
+    live?.mode ? h('span', { class: 'muted', style: 'font-size:13px' }, live.mode.by === 'manual' ? ' (picked by hand)' : ' (schedule)') : null)];
+  if (!sch.enabled) out.push(h('div', { class: 'muted' }, 'No schedule running.'));
+  else if (live?.scheduleHold) out.push(h('div', { class: 'warn' }, 'Holding: the schedule will not change anything.'));
+  else {
+    const now = engineNow();
+    const nx = nextOccurrence(sch, show.modes, now);
+    const p = localParts(now, sch.timezone);
+    if (nx) out.push(h('div', { class: 'muted' }, `Next: ${show.modes.find(m => m.id === nx.event.modeId)?.name} at ${formatTime(nx.minutes)}${nx.day === p.day && nx.at - now < 86_400_000 ? '' : ' ' + DAY_NAMES[nx.day]}`));
+  }
+  return out;
+}
+
+function modesPage(show: Show) {
+  const sch = show.schedule, live = client.live;
+  return [
+    h('div', { id: 'modeStatus', class: 'card col', style: 'gap:4px' }, modeStatus(show)),
+    h('div', { class: 'pads' }, show.modes.map(m => h('button', {
+      class: 'pad' + (live?.mode?.id === m.id ? ' active' : ''), 'data-mode': m.id, style: `--padc:${m.color ?? '#ffb347'};min-height:96px;font-size:20px`,
+      onclick: () => client.fire({ op: 'mode.apply', id: m.id }),
+    }, h('i', { class: 'bar' }), m.name))),
+    sch.enabled ? h('div', { class: 'row' },
+      h('button', { id: 'holdBtn', class: 'grow' + (live?.scheduleHold ? ' on' : ''), style: 'min-height:48px', onclick: () => client.fire({ op: 'schedule.hold', on: !client.live?.scheduleHold }) }, live?.scheduleHold ? 'Holding this mode' : 'Hold this mode'),
+      h('button', { class: 'grow', style: 'min-height:48px', onclick: () => client.fire({ op: 'schedule.resume' }) }, 'Back to schedule')) : null,
+    h('p', { class: 'muted' }, sch.enabled ? 'A mode you pick stays until the next scheduled time. Hold keeps it until you press Back to schedule.' : 'Times are set on the PC (Modes & schedule).'),
+  ];
+}
+
+// ---------- Music page ----------
+
+function musicStatus() {
+  const m = client.live?.music; if (!m) return '';
+  if (!m.on) return 'Off: chases use their own timing.';
+  if (m.source === 'tap') return m.bpm ? 'Following your taps.' : 'Tap the beat 4 times.';
+  return m.status || (m.source === 'mic' ? 'Listening on the piDMX computer...' : 'Listening on the PC...');
+}
+
+function musicPage(show: Show) {
+  const m = client.live?.music;
+  const beatChases = show.chases.filter(c => c.sync === 'beat');
+  return [
+    h('div', { class: 'card row', style: 'gap:16px' },
+      h('div', { 'data-beatlight': '', style: 'width:56px;height:56px;border-radius:50%;background:var(--accent);opacity:.2;box-shadow:0 0 24px var(--accent)' }),
+      h('div', { class: 'grow' }, h('div', { id: 'mBpm', style: 'font:600 40px var(--mono);color:var(--accent)' }, m?.bpm ? m.bpm.toFixed(0) : '--'), h('div', { class: 'muted' }, 'BPM')),
+      h('button', { id: 'mOn', class: m?.on ? 'on' : '', style: 'min-height:52px', onclick: () => client.fire({ op: 'music.set', on: !client.live?.music.on }) }, m?.on ? 'Music sync ON' : 'Music sync OFF')),
+    h('div', { id: 'mStatus', class: 'muted' }, musicStatus()),
+    h('button', { class: 'primary', style: 'min-height:110px;font-size:28px;font-weight:700', onpointerdown: (e: PointerEvent) => { e.preventDefault(); client.fire({ op: 'music.tap' }); } }, 'TAP'),
+    h('div', { class: 'row' },
+      h('button', { class: 'grow', style: 'min-height:48px', onclick: () => client.fire({ op: 'music.resync' }) }, 'Beat 1 now'),
+      h('button', { style: 'min-height:48px', onclick: () => client.fire({ op: 'music.scale', factor: 0.5 }) }, 'Half'),
+      h('button', { style: 'min-height:48px', onclick: () => client.fire({ op: 'music.scale', factor: 2 }) }, 'Double'),
+      h('button', { id: 'mPulse', class: m?.pulse ? 'on' : '', style: 'min-height:48px', onclick: () => client.fire({ op: 'music.set', pulse: !client.live?.music.pulse }) }, m?.pulse ? 'Pulse ON' : 'Pulse')),
+    beatChases.length ? h('h3', { style: 'margin:0' }, 'Chases on the beat') : null,
+    beatChases.length ? h('div', { class: 'pads' }, beatChases.map(c => h('button', { class: 'pad', 'data-chase': c.id, style: `--padc:${c.color ?? '#ffb347'}`, onclick: () => client.fire({ op: 'chase.toggle', id: c.id }) }, h('i', { class: 'bar' }), c.name))) : null,
+  ];
 }
 
 function wizardScreen() {
@@ -214,4 +302,7 @@ function pinScreen() {
 }
 
 render();
+runBeatLights(client);
+// keep "Next: ..." current
+setInterval(() => { const ms = document.getElementById('modeStatus'); if (ms && client.show) ms.replaceChildren(...modeStatus(client.show)); }, 30_000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

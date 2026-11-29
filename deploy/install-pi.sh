@@ -29,11 +29,11 @@ if ! command -v node >/dev/null || [[ "$(node -p 'process.versions.node.split(".
   curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
   apt-get install -y nodejs
 fi
-apt-get install -y avahi-daemon curl tar
+apt-get install -y avahi-daemon curl tar alsa-utils   # alsa-utils: arecord, for music sync from a USB mic or line-in
 
 echo "== piDMX user"
 id pidmx >/dev/null 2>&1 || useradd --system --home /var/lib/pidmx --shell /usr/sbin/nologin pidmx
-usermod -aG dialout pidmx
+usermod -aG dialout,audio pidmx
 mkdir -p /opt/pidmx/versions /var/lib/pidmx
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

@@ -5,9 +5,10 @@ import { EventEmitter } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import {
-  checkIncomingShow, checkPatch, mergeIncomingShow, cueBack, cueGo, cueGoto, cueRelease, cueTick, describeRule, parseGameEvent, makeEffect, matchRules, emptyLive, emptyShow, fromOfl, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
-  type Command, type EngineInfo, type GameEvent, type GameLogEntry, type LiveState, type OutputStatus, type Scene, type Show, type ShowKey,
+  checkIncomingShow, checkPatch, mergeIncomingShow, cueBack, cueGo, cueGoto, cueRelease, cueTick, describeRule, parseGameEvent, makeEffect, matchRules, emptyLive, emptyMusicLive, emptyShow, eventsAt, fromOfl, lastOccurrence, localParts, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
+  type Command, type EngineInfo, type GameEvent, type GameLogEntry, type LiveState, type ModeLive, type OutputStatus, type Scene, type Show, type ShowKey,
 } from '@pidmx/core';
+import { listAudioInputs, Music } from './music.js';
 import { Store } from './store.js';
 import { listSerialPorts } from './outputs/enttec.js';
 import { FixtureLibrary } from './library.js';
@@ -23,6 +24,8 @@ export interface EngineOptions {
   /** Overrides every universe's outputs at start (e.g. --output sim). */
   outputOverride?: Show['universes'][number]['outputs'];
   workerUrl: URL;
+  /** Audio thread for music sync (null = no microphone listening, e.g. in tests). */
+  audioWorkerUrl?: URL | null;
   /** Folder with the offline Open Fixture Library. */
   libraryDir: string;
   /** Where to look for new versions (latest.json). */
@@ -57,6 +60,9 @@ export class Engine extends EventEmitter {
   private gameTimers = new Set<NodeJS.Timeout>();
   /** Planning mode: the show's outputs are kept as they are, but nothing is sent to them. */
   planning = false;
+  music: Music;
+  private schedT: NodeJS.Timeout | null = null;
+  private lastMinuteKey = '';
 
   constructor(private opts: EngineOptions) {
     super();
@@ -73,6 +79,11 @@ export class Engine extends EventEmitter {
     this.mixer = new Mixer(show);
     this.live = this.restoreLive();
     this.planning = opts.planning ?? !!this.store.read<{ planning?: boolean }>('engine.json')?.planning;
+    this.music = new Music(opts.audioWorkerUrl ?? null, {
+      live: () => this.live.music, settings: () => this.show.music,
+      changed: persist => (persist ? this.liveChanged() : this.emit('live', this.live)),
+    });
+    this.music.restore(this.live.music.source === 'tap' ? this.live.music.bpm : 0, Date.now());
     if (!saved) this.store.write('show.json', show, true);
   }
 
@@ -80,6 +91,10 @@ export class Engine extends EventEmitter {
 
   start() {
     this.startWorker();
+    this.music.configure();
+    // the schedule is checked once a second, outside the DMX loop
+    this.scheduleTick();
+    this.schedT = setInterval(() => this.scheduleTick(), 1000);
     this.updater.start();
     const period = 1000 / this.show.settings.fps;
     let next = Date.now() + period;
@@ -99,6 +114,8 @@ export class Engine extends EventEmitter {
 
   async stop() {
     if (this.timer) clearTimeout(this.timer);
+    if (this.schedT) clearInterval(this.schedT);
+    await this.music.stop();
     this.updater.stop();
     for (const t of this.gameTimers) clearTimeout(t);
     this.flushSaves();
@@ -143,6 +160,8 @@ export class Engine extends EventEmitter {
       this.mixer.rawOverrides.set(this.wizard.s.universe, m);
       if (this.wizard.s.phase === 'ranges' && this.wizard.sweepDone(now)) { this.wizard.finishRanges(now); this.emitWizard(); }
     }
+    const beats = this.music.tick(now);
+    if (beats.length) this.onBeats(beats);
     if (cueTick(this.show, this.live, now)) this.liveChanged();   // auto-follow cues and finished releases
     const { frames, finished, finishedFx } = this.mixer.compute(this.live, now);
     if (finished.length || finishedFx.length) {
@@ -170,6 +189,11 @@ export class Engine extends EventEmitter {
     // cue lists come back on the cue they were on, with no fade; ones that were fading out are gone
     live.cueLists = (live.cueLists ?? []).filter(c => !c.released && this.show.cueLists?.some(x => x.id === c.id)).map(c => ({ ...c, prev: -1, started: now - 3600_000 }));
     live.highlight = []; live.flashAll = false;
+    // music: keep the choices (on, source, pulse, a tapped tempo), not the moment-to-moment readings
+    const m = { ...emptyMusicLive(), ...(saved?.music ?? {}) };
+    live.music = { ...emptyMusicLive(), on: !!m.on, source: m.source === 'mic' || m.source === 'browser' ? m.source : 'tap', pulse: !!m.pulse, bpm: m.source === 'tap' ? Number(m.bpm) || 0 : 0 };
+    live.scheduleHold = !!live.scheduleHold;
+    if (live.mode && !this.show.modes.some(x => x.id === live.mode!.id)) live.mode = undefined;
     if (live.console) live.console = { ...live.console, flash: [] };   // a held flash button is never "held" after a restart
     // a booked lane stays lit after a restart; one-shot flashes are long over
     live.effects = (live.effects ?? []).filter(fx => fx.kind === 'hold' && (fx.duration === 0 || fx.start + fx.duration > now));
@@ -195,6 +219,7 @@ export class Engine extends EventEmitter {
     if (this.live.console) for (const id of Object.keys(this.live.console.fixtures)) if (!fixtureIds.has(id)) delete this.live.console.fixtures[id];
     this.live.effects = this.live.effects.map(fx => ({ ...fx, fixtureIds: fx.fixtureIds.filter(id => fixtureIds.has(id)) })).filter(fx => fx.fixtureIds.length);
     if (outputsToo) this.configureOutputs();
+    this.music?.configure();
     this.emit('show', this.show);
     this.liveChanged();
     if (this.saveShowT) clearTimeout(this.saveShowT);
@@ -213,6 +238,7 @@ export class Engine extends EventEmitter {
     return {
       version: VERSION, update: this.updater.status, host: os.hostname(), uptime: Math.round((Date.now() - this.started) / 1000), fps: this.measuredFps,
       outputs: this.outputs, dataDir: this.opts.dataDir, planning: this.planning, serialPorts: withPorts ? await listSerialPorts() : undefined,
+      now: Date.now(), systemTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     };
   }
 
@@ -246,6 +272,78 @@ export class Engine extends EventEmitter {
     if (sc?.mode === 'flash' || !sc?.fadeOut) this.live.scenes = this.live.scenes.filter(x => x !== s);
   }
 
+  private startChase(id: string, now: number) {
+    if (this.live.chases.some(c => c.id === id) || !this.show.chases.some(c => c.id === id)) return;
+    this.live.chases.push({ id, started: now, seq: ++this.live.seqCounter, speed: 1, beats: 0, beatStep: 0 });
+  }
+
+  // ---------- music sync ----------
+
+  /** Beats just happened: move beat-synced chases on. */
+  private onBeats(beats: number[]) {
+    for (const t of beats) {
+      for (const rc of this.live.chases) {
+        const ch = this.show.chases.find(c => c.id === rc.id);
+        if (ch?.sync !== 'beat') continue;
+        rc.beats = (rc.beats ?? 0) + 1;
+        if (rc.beats % Math.max(1, ch.beatsPerStep ?? 1) === 0) { rc.beatStep = (rc.beatStep ?? 0) + 1; rc.beatAt = t; }
+      }
+    }
+    // tell screens (beat light on the phone), but don't write live.json on every beat
+    this.emit('live', this.live);
+  }
+
+  // ---------- modes and schedule ----------
+
+  /** Switch the venue to a mode (Open, Party, Closed...). */
+  applyMode(id: string, by: ModeLive['by'], now = Date.now()) {
+    const m = this.show.modes.find(x => x.id === id);
+    if (!m) throw new Error('No such mode');
+    const L = this.live;
+    if (m.clearOthers) {
+      for (const s of [...L.scenes]) if (!m.scenes.includes(s.id)) this.release(s.id, now);
+      L.chases = L.chases.filter(c => m.chases.includes(c.id));
+    }
+    for (const sid of m.scenes) { const sc = this.mixer.scene(sid); if (sc) this.sceneOn(sc, now); }
+    for (const cid of m.chases) this.startChase(cid, now);
+    if (m.master !== undefined) L.master = m.master;
+    L.blackout = !!m.blackout;
+    if (m.music === 'on') L.music.on = true;
+    if (m.music === 'off') L.music.on = false;
+    L.mode = { id: m.id, since: now, by };
+    this.music.configure();
+    this.liveChanged();
+  }
+
+  /** Once a second: fire schedule events whose minute has come. */
+  scheduleTick(now = Date.now()) {
+    const s = this.show.schedule;
+    const p = localParts(now, s.timezone);
+    const key = `${s.timezone} ${p.date} ${p.minutes}`;
+    if (key === this.lastMinuteKey) return;
+    const first = !this.lastMinuteKey;
+    this.lastMinuteKey = key;
+    if (!s.enabled || this.live.scheduleHold) return;
+    if (first) { this.catchUp(now, false); return; }
+    const evs = eventsAt(s, this.show.modes, p);
+    if (evs.length) this.applyMode(evs[evs.length - 1].modeId, 'schedule', now);
+  }
+
+  /**
+   * After a restart (or when the schedule is turned on / resumed): put the venue in the mode the
+   * schedule says it should be in now. Without `force`, a mode someone picked after the last
+   * scheduled change is kept.
+   */
+  catchUp(now: number, force: boolean) {
+    const s = this.show.schedule;
+    if (!s.enabled) return;
+    const o = lastOccurrence(s, this.show.modes, now);
+    if (!o) return;
+    const cur = this.live.mode;
+    if (!force && cur && cur.since >= o.at - 60_000) return;
+    this.applyMode(o.event.modeId, force ? 'schedule' : 'startup', now);
+  }
+
   /** Nothing is lit by piDMX right now (or Blackout is on): a safe moment to install an update. */
   isIdle(): boolean {
     const L = this.live;
@@ -272,7 +370,7 @@ export class Engine extends EventEmitter {
       case 'cue.release': cueRelease(this.show, L, cmd.id, now); break;
       case 'chase.toggle': {
         if (L.chases.some(c => c.id === cmd.id)) L.chases = L.chases.filter(c => c.id !== cmd.id);
-        else if (this.show.chases.some(c => c.id === cmd.id)) L.chases.push({ id: cmd.id, started: now, seq: ++L.seqCounter, speed: 1 });
+        else this.startChase(cmd.id, now);
         break;
       }
       case 'chase.tap': {
@@ -312,6 +410,30 @@ export class Engine extends EventEmitter {
       case 'flashAll': L.flashAll = !!cmd.on; break;
       case 'game.event': return this.gameEvent(parseGameEvent(cmd.event, 'test panel'));
       case 'game.clear': L.effects = cmd.lane ? L.effects.filter(fx => fx.lane !== cmd.lane) : []; break;
+      case 'music.set': {
+        const M = L.music;
+        if (cmd.source && cmd.source !== M.source) {
+          M.source = cmd.source === 'mic' || cmd.source === 'browser' ? cmd.source : 'tap';
+          M.listening = false; M.status = ''; M.level = 0; M.confidence = 0;
+          if (M.source !== 'tap') { this.music.clock.stop(); M.bpm = 0; }
+        }
+        if (typeof cmd.on === 'boolean') M.on = cmd.on;
+        if (typeof cmd.pulse === 'boolean') M.pulse = cmd.pulse;
+        if (typeof cmd.bpm === 'number' && cmd.bpm > 0) this.music.setBpm(Math.max(30, Math.min(300, cmd.bpm)), now);
+        this.music.configure();
+        break;
+      }
+      case 'music.tap': this.music.tap(now); break;
+      case 'music.resync':
+        this.music.resync(now);
+        for (const rc of L.chases) { rc.beats = 0; }
+        break;
+      case 'music.scale': this.music.scale(cmd.factor === 2 ? 2 : 0.5); break;
+      case 'music.feed': this.music.feed(cmd, now, true); return undefined;   // no save, the music module tells screens
+      case 'music.devices': return listAudioInputs();
+      case 'mode.apply': this.applyMode(cmd.id, 'manual', now); return undefined;
+      case 'schedule.hold': L.scheduleHold = !!cmd.on; break;
+      case 'schedule.resume': L.scheduleHold = false; if (this.show.schedule.enabled) this.catchUp(now, true); break;
       case 'programmer.set':
         for (const id of cmd.fixtureIds) {
           const lay = this.mixer.layout(id); if (!lay) continue;
@@ -346,9 +468,12 @@ export class Engine extends EventEmitter {
       case 'raw.clear': if (cmd.universe) this.mixer.rawOverrides.delete(cmd.universe); else this.mixer.rawOverrides.clear(); break;
       case 'show.set': {
         const k = cmd.key as ShowKey;
+        const wasOn = this.show.schedule.enabled;
         const next = normalizeShow({ ...this.show, [k]: cmd.value });
         this.show = next;
         this.showChanged(k === 'universes' || k === 'settings');
+        // turning the schedule on puts the venue in the mode it should be in right now
+        if (k === 'schedule' && !wasOn && this.show.schedule.enabled && !L.scheduleHold) { this.lastMinuteKey = ''; this.catchUp(now, true); }
         if (k === 'fixtures') return checkPatch(this.mixer.reg, this.show.fixtures);
         break;
       }

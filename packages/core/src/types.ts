@@ -142,6 +142,10 @@ export interface Chase {
   /** If set, one step per beat. */
   bpm?: number;
   color?: string;
+  /** 'beat' = step on the music beat (music sync), 'time' (default) = use hold times / bpm. */
+  sync?: 'time' | 'beat';
+  /** With sync 'beat': how many beats each step lasts (1, 2, 4 = one bar, 8...). */
+  beatsPerStep?: number;
 }
 
 /** One step of a cue list: a look (scene) and how to get there. */
@@ -188,10 +192,73 @@ export interface PhonePage {
 
 export interface PhoneLayout {
   pages: PhonePage[];
+  /** Show the Modes page (Open / Closed / Party...) on the phone. Default true. */
+  showModes?: boolean;
+  /** Show the Music page (beat, BPM, tap) on the phone. Default true. */
+  showMusic?: boolean;
   /** Groups offered for live colour/intensity on the phone. */
   liveGroups: string[];
   /** Optional PIN. Stored on the Pi only. */
   pin?: string;
+}
+
+/** Music sync settings (stored in the show). Runtime state is in LiveState.music. */
+export interface MusicSettings {
+  /** Sound input on the engine computer: 'default' or an ALSA name such as 'plughw:1,0' (Pi), or a Windows device name. */
+  device: string;
+  /** 0-1: how easily a sound counts as a beat. */
+  sensitivity: number;
+  minBpm: number;
+  maxBpm: number;
+  /** When the music stops: 'hold' = stop stepping, 'freewheel' = keep going at the last tempo. */
+  whenSilent: 'hold' | 'freewheel';
+  /** ms: fire beats this much earlier (positive) to make up for sound/light delay. */
+  offset: number;
+  /** Groups that pulse on the beat when Pulse is on. Empty = every light. */
+  pulseGroups: string[];
+  /** 0-1: how far the lights dip between beats. */
+  pulseDepth: number;
+  /** ms for the lights to fall back after each beat. */
+  pulseDecay: number;
+}
+
+/** A "mode" is a named look for the whole venue: Open, Closed, Party... Schedules switch between modes. */
+export interface LightMode {
+  id: string;
+  name: string;
+  color?: string;
+  /** Scenes turned on. */
+  scenes: string[];
+  /** Chases started. */
+  chases: string[];
+  /** Turn off every other scene and chase first. */
+  clearOthers: boolean;
+  /** 0-1: set the master fader. Undefined = leave it. */
+  master?: number;
+  /** Turn music sync on / off, or leave it as it is. */
+  music?: 'on' | 'off' | 'leave';
+  /** Blackout (true) or make sure blackout is off (false, the default). */
+  blackout?: boolean;
+}
+
+export interface ScheduleEvent {
+  id: string;
+  modeId: string;
+  /** Days of the week, 0 = Sunday ... 6 = Saturday. */
+  days: number[];
+  /** Local time "HH:MM", 24-hour. */
+  time: string;
+  enabled: boolean;
+}
+
+export interface ScheduleSettings {
+  /** Master switch for the schedule. */
+  enabled: boolean;
+  /** IANA time zone the times are in, e.g. America/Toronto. Used instead of the Pi's own clock zone. */
+  timezone: string;
+  events: ScheduleEvent[];
+  /** Days the schedule is skipped (holidays, closed days), as YYYY-MM-DD. */
+  skipDates: string[];
 }
 
 export interface ShowSettings {
@@ -222,6 +289,10 @@ export interface Show {
   settings: ShowSettings;
   /** Stamped when the show file is downloaded: when, where from, and whether it was planned with no lights connected. */
   exportInfo?: { at: string; host?: string; engineVersion?: string; offline?: boolean };
+  /** Open / Closed / Party... */
+  modes: LightMode[];
+  schedule: ScheduleSettings;
+  music: MusicSettings;
 }
 
 /** Runtime state that is NOT the show itself: what is on right now. Saved so a reboot brings back the last look. */
@@ -245,6 +316,39 @@ export interface RunningChase {
   bpm?: number;
   /** 0.25-4 speed multiplier */
   speed: number;
+  /** Music sync: beats counted since the chase started, the current step, and when that step began (ms). */
+  beats?: number;
+  beatStep?: number;
+  beatAt?: number;
+}
+
+export type MusicSource = 'tap' | 'mic' | 'browser';
+
+/** Music sync, right now. */
+export interface MusicLive {
+  /** Beat-synced chases and pulse follow the beat. */
+  on: boolean;
+  /** tap = tap tempo only; mic = the engine computer's sound input; browser = a PC browser's microphone. */
+  source: MusicSource;
+  bpm: number;
+  /** ms epoch of the last beat. */
+  lastBeat: number;
+  beats: number;
+  /** 0-1: how sure the detector is about the tempo. */
+  confidence: number;
+  /** 0-1 sound level. */
+  level: number;
+  /** Pulse the lights on the beat. */
+  pulse: boolean;
+  /** Is sound coming in? */
+  listening: boolean;
+  status: string;
+}
+
+export interface ModeLive {
+  id: string;
+  since: number;
+  by: 'schedule' | 'manual' | 'startup';
 }
 
 export interface RunningCueList {
@@ -309,6 +413,11 @@ export interface LiveState {
   /** Game effects playing now (bullseye flashes, held lane colours). */
   effects: ActiveEffect[];
   seqCounter: number;
+  music: MusicLive;
+  /** The current mode (Open, Party...) and who set it. */
+  mode?: ModeLive;
+  /** Hold the current mode: the schedule does nothing until released. */
+  scheduleHold: boolean;
 }
 
 export interface OutputStatus {

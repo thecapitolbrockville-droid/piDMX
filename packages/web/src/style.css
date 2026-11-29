@@ -85,7 +85,9 @@ tr.sel td { background: #ffb34712; }
 .play { display: grid; grid-template-rows: auto 1fr auto; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overscroll-behavior: none; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 .play header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .play main { overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
+.play main > * { flex-shrink: 0; }
 .play .pages { display: flex; gap: 6px; overflow-x: auto; }
+.play .pages button { min-height: 40px; }
 .play .pages button { flex: none; }
 .pads { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46%, 150px), 1fr)); gap: 10px; }
 .pads .pad { min-height: 84px; font-size: 17px; font-weight: 600; padding-left: 16px; }

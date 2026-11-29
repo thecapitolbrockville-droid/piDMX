@@ -2,14 +2,14 @@
 // The engine is the single source of truth: clients send commands, the engine applies them
 // and broadcasts the new state to everyone.
 
-import type { LiveGroupOverride, LiveState, OutputStatus, Show } from './types.js';
+import type { LiveGroupOverride, LiveState, MusicSource, OutputStatus, Show } from './types.js';
 import type { WizardAnswer, WizardState } from './wizard.js';
 import type { GameEvent } from './game.js';
 
 /** 'game' = a scoring or booking system: it may only send game events. */
 export type ClientRole = 'setup' | 'play' | 'viz' | 'game';
 
-export type ShowKey = 'name' | 'profiles' | 'universes' | 'fixtures' | 'groups' | 'scenes' | 'chases' | 'cueLists' | 'phone' | 'stage' | 'game' | 'settings';
+export type ShowKey = 'name' | 'profiles' | 'universes' | 'fixtures' | 'groups' | 'scenes' | 'chases' | 'cueLists' | 'phone' | 'stage' | 'game' | 'settings' | 'modes' | 'schedule' | 'music';
 
 export type Command =
   | { op: 'scene.toggle'; id: string }
@@ -38,6 +38,17 @@ export type Command =
   | { op: 'flashAll'; on: boolean }
   | { op: 'game.event'; event: GameEvent }
   | { op: 'game.clear'; lane?: number }
+  // music sync (phone can use these)
+  | { op: 'music.set'; on?: boolean; source?: MusicSource; pulse?: boolean; bpm?: number }
+  | { op: 'music.tap' }
+  | { op: 'music.resync' }
+  | { op: 'music.scale'; factor: number }
+  /** a browser listening with its microphone sends what it hears: hits as "ms ago", its tempo and level */
+  | { op: 'music.feed'; onsetsAgo?: number[]; bpm?: number; confidence?: number; level?: number; silent?: boolean }
+  // modes and schedule (phone can switch modes and hold / resume the schedule)
+  | { op: 'mode.apply'; id: string }
+  | { op: 'schedule.hold'; on: boolean }
+  | { op: 'schedule.resume' }
   // setup only below
   | { op: 'programmer.set'; fixtureIds: string[]; values: Record<string, number> }
   | { op: 'programmer.clear'; fixtureIds?: string[] }
@@ -75,7 +86,8 @@ export type Command =
   | { op: 'update.rollback' }
   | { op: 'update.settings'; feed?: string; autoCheck?: boolean; autoInstall?: boolean }
   | { op: 'ofl.fetch'; key: string }
-  | { op: 'library.search'; query: string };
+  | { op: 'library.search'; query: string }
+  | { op: 'music.devices' };
 
 export type ClientMessage =
   | { t: 'hello'; role: ClientRole; pin?: string; key?: string; dmx?: boolean; fps?: number }
@@ -114,6 +126,10 @@ export interface EngineInfo {
   /** Planning mode is on: nothing is sent to real lights, the 3D view shows the show. */
   planning?: boolean;
   serialPorts?: { path: string; manufacturer?: string; vendorId?: string; productId?: string }[];
+  /** engine clock as ms epoch, so screens can show the schedule's "now" */
+  now?: number;
+  /** the time zone the engine computer itself is set to */
+  systemTimeZone?: string;
 }
 
 export type ServerMessage =
@@ -141,7 +157,7 @@ export interface GameLogEntry {
 
 export const SETUP_ONLY: ReadonlySet<Command['op']> = new Set([
   'programmer.set', 'programmer.clear', 'programmer.record', 'console.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset', 'show.check', 'show.import', 'plan.set',
-  'output.restart', 'update.check', 'update.download', 'update.install', 'update.cancel', 'update.rollback', 'update.settings', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch', 'library.search', 'game.event',
+  'output.restart', 'update.check', 'update.download', 'update.install', 'update.cancel', 'update.rollback', 'update.settings', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch', 'library.search', 'game.event', 'music.devices',
 ]);
 /** The phone may answer the wizard (spec 4.4, "answer from phone") but nothing else in setup. */
 export const WIZARD_PHONE_OPS: ReadonlySet<Command['op']> = new Set(['wizard.answer', 'wizard.mark', 'wizard.finishRanges', 'wizard.lightBack', 'wizard.replay', 'wizard.hold', 'wizard.stop', 'wizard.resume']);

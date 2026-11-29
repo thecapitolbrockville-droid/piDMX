@@ -11,7 +11,7 @@ StartLimitIntervalSec=0
 Type=simple
 User=pidmx
 Group=pidmx
-SupplementaryGroups=dialout
+SupplementaryGroups=dialout audio
 WorkingDirectory=/opt/pidmx
 Environment=NODE_ENV=production
 Environment=PIDMX_PORT=80
