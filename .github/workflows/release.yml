@@ -67,7 +67,8 @@ jobs:
         with:
           image-name: piDMX-${{ env.VERSION }}-pi
           pi-gen-version: arm64
-          release: bookworm
+          # pi-gen's arm64 branch now builds Raspberry Pi OS 13 (trixie); asking it for bookworm fails the signature check
+          release: trixie
           stage-list: stage0 stage1 stage2 ./deploy/pi-image/stage-pidmx
           export-last-stage-only: true
           compression: xz
@@ -90,7 +91,8 @@ jobs:
   publish:
     name: Publish to the downloads repo
     needs: [bundle, pi-image]
-    if: startsWith(github.ref, 'refs/tags/v')
+    # the PC installer and the update still go out if only the Pi image failed
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.bundle.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
