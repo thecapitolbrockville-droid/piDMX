@@ -9,9 +9,10 @@ import { setModelShow } from './model-hook.js';
 
 interface StageFixture { id: string; name: string; kind: string; universe: number; address: number; channels: number; color: string; intensity: number; diffusion?: number; diffusionLink?: string | null }
 interface StageApi {
-  readonly S: { fixtures: StageFixture[]; name?: string };
+  readonly S: { fixtures: StageFixture[]; name?: string; room: { depth: number } };
+  camera: { position: { set(x: number, y: number, z: number): void } }; orbit: { target: { set(x: number, y: number, z: number): void }; update(): void };
   placeFix(f: StageFixture): void; placeAll(): void; dirty(): void; toast(msg: string): void;
-  layoutJSON(): string; loadLayoutText(txt: string): boolean; loadMyVenue?(): void; rebuildFixtures?(): void;
+  layoutJSON(): string; loadLayoutText(txt: string): boolean; loadMyVenue?(): Promise<void>; rebuildFixtures?(): void;
 }
 const st = (window as unknown as { __pidmxStage: StageApi }).__pidmxStage;
 const client = new EngineClient('setup', { dmx: true, fps: 30 });
@@ -21,6 +22,8 @@ let reg: ProfileRegistry | null = null;
 const originals = new Map<string, { color: string; intensity: number }>();
 const lastKey = new Map<string, string>();
 let autoLoaded = false;
+/** Shown above a board (`?embed`): just the room, no editing tools. */
+const embedded = new URLSearchParams(location.search).has('embed');
 
 // types for a layout fixture that has no matching fixture in the patch, by channel count
 const GENERIC: Record<number, ChannelType[]> = {
@@ -99,6 +102,18 @@ function loadFromShow() {
   applyFrames();
 }
 
+/** Look down the room from the front, close enough to fill a wide, short window. */
+function frameRoom() {
+  const d = st.S.room.depth;
+  st.camera.position.set(0, d * 0.72, d * 1.32); st.orbit.target.set(0, 0, 0); st.orbit.update(); st.dirty();
+}
+
+if (embedded) {
+  document.documentElement.classList.add('viewer');
+  const css = document.createElement('style'); css.textContent = 'html.viewer body>#app>header{display:none!important}'; document.head.append(css);
+  dispatchEvent(new Event('resize'));
+}
+
 // ---------- small panel in the builder's top bar ----------
 const bar = document.createElement('div');
 bar.style.cssText = 'display:flex;gap:8px;align-items:center;font-size:13px';
@@ -141,9 +156,10 @@ client.on('show', (s: Show) => {
   if (!autoLoaded && s.stage) loadFromShow();
   else if (!autoLoaded && /axe/i.test(s.name) && st.loadMyVenue) {
     // first run with the venue show: open Curt's measured floor plan and store it in the show
-    st.loadMyVenue();
+    void st.loadMyVenue().then(() => { if (embedded) frameRoom(); });
     setTimeout(saveToShow, 2500);
   }
+  if (embedded && !autoLoaded) frameRoom();
   autoLoaded = true;
   applyFrames();
 });

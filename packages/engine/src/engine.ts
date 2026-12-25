@@ -5,8 +5,8 @@ import { EventEmitter } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import os from 'node:os';
 import {
-  checkIncomingShow, checkPatch, mergeIncomingShow, cueBack, cueGo, cueGoto, cueRelease, cueTick, describeRule, parseGameEvent, makeEffect, matchRules, emptyLive, emptyMusicLive, emptyShow, eventsAt, fromOfl, lastOccurrence, localParts, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
-  type Command, type EngineInfo, type GameEvent, type GameLogEntry, type LiveState, type ModeLive, type OutputStatus, type Scene, type Show, type ShowKey,
+  BoardDesk, cleanBoardLive, checkIncomingShow, checkPatch, mergeIncomingShow, cueBack, cueGo, cueGoto, cueRelease, cueTick, describeRule, parseGameEvent, makeEffect, matchRules, emptyLive, emptyMusicLive, emptyShow, eventsAt, fromOfl, lastOccurrence, localParts, Mixer, normalizeShow, oflRawUrl, oflUrl, sceneLevel, venueShow, WizardSession,
+  type BoardCommand, type Command, type EngineInfo, type GameEvent, type GameLogEntry, type LiveState, type ModeLive, type OutputStatus, type Scene, type Show, type ShowKey,
 } from '@pidmx/core';
 import { listAudioInputs, Music } from './music.js';
 import { Store } from './store.js';
@@ -61,6 +61,8 @@ export class Engine extends EventEmitter {
   /** Planning mode: the show's outputs are kept as they are, but nothing is sent to them. */
   planning = false;
   music: Music;
+  /** Custom boards: applies their buttons and keeps the Undo history. */
+  private desk: BoardDesk;
   private schedT: NodeJS.Timeout | null = null;
   private lastMinuteKey = '';
 
@@ -78,6 +80,7 @@ export class Engine extends EventEmitter {
     this.show = show;
     this.mixer = new Mixer(show);
     this.live = this.restoreLive();
+    this.desk = this.makeDesk();
     this.planning = opts.planning ?? !!this.store.read<{ planning?: boolean }>('engine.json')?.planning;
     this.music = new Music(opts.audioWorkerUrl ?? null, {
       live: () => this.live.music, settings: () => this.show.music,
@@ -195,6 +198,7 @@ export class Engine extends EventEmitter {
     live.scheduleHold = !!live.scheduleHold;
     if (live.mode && !this.show.modes.some(x => x.id === live.mode!.id)) live.mode = undefined;
     if (live.console) live.console = { ...live.console, flash: [] };   // a held flash button is never "held" after a restart
+    live.board = cleanBoardLive(live.board);
     // a booked lane stays lit after a restart; one-shot flashes are long over
     live.effects = (live.effects ?? []).filter(fx => fx.kind === 'hold' && (fx.duration === 0 || fx.start + fx.duration > now));
     return live;
@@ -246,6 +250,24 @@ export class Engine extends EventEmitter {
   exportShow(): Show {
     const offline = this.planning || this.show.universes.every(u => u.outputs.every(o => o.type === 'sim' || o.type === 'none'));
     return { ...this.show, exportInfo: { at: new Date().toISOString(), host: os.hostname(), engineVersion: VERSION, offline } };
+  }
+
+  // ---------- custom boards ----------
+
+  private makeDesk(): BoardDesk {
+    const e = this;
+    return new BoardDesk({
+      get show() { return e.show; }, get live() { return e.live; },
+      rig: () => e.mixer.rig,
+      activeScenes: () => e.live.scenes.filter(s => s.off === undefined && e.mixer.scene(s.id)?.mode !== 'flash').map(s => s.id),
+      setScenes: ids => {
+        const now = Date.now();
+        for (const s of [...e.live.scenes]) if (s.off === undefined && !ids.includes(s.id)) e.release(s.id, now);
+        for (const id of ids) { const sc = e.mixer.scene(id); if (sc) e.sceneOn(sc, now); }
+      },
+      event: (type, lane) => { e.gameEvent(parseGameEvent({ type, lane }, 'board')); },
+      saveBoards: cfg => { e.show = normalizeShow({ ...e.show, boards: cfg }); e.showChanged(); },
+    });
   }
 
   // ---------- commands ----------
@@ -348,6 +370,7 @@ export class Engine extends EventEmitter {
   isIdle(): boolean {
     const L = this.live;
     if (L.blackout) return true;
+    if (L.board && (L.board.party.on || Object.values(L.board.zones).some(z => z.status && z.status !== 'dark' || z.color))) return false;
     const board = L.console && (Object.values(L.console.fixtures).some(f => f.level > 0) || Object.values(L.console.groups).some(g => g.level > 0) || L.console.flash.length > 0);
     return !this.wizard && !L.scenes.length && !L.chases.length && !(L.cueLists ?? []).some(c => !c.released) && !board
       && !Object.keys(L.programmer).length && !L.flashAll && !L.highlight.length && !Object.keys(L.groupOverrides).length;
@@ -401,6 +424,13 @@ export class Engine extends EventEmitter {
         this.show.scenes.push(scene);
         this.showChanged();
         return scene;
+      }
+      case 'board.zone': case 'board.release': case 'board.lane': case 'board.time': case 'board.party': case 'board.tap': case 'board.hit': case 'board.focus':
+      case 'board.duel': case 'board.countdown': case 'board.guard': case 'board.event': case 'board.recall': case 'board.record': case 'board.undo': {
+        const r = this.desk.apply(cmd as BoardCommand, now);
+        if (cmd.op === 'board.tap' && L.music.on) this.music.tap(now);
+        this.liveChanged();
+        return r;
       }
       case 'master': L.master = clamp01(cmd.value); break;
       case 'group.level': L.groupLevels[cmd.id] = clamp01(cmd.value); break;
@@ -560,6 +590,7 @@ export class Engine extends EventEmitter {
   /** A scoring or booking system says something happened. Returns what piDMX did, for the log. */
   gameEvent(ev: GameEvent): GameLogEntry {
     const now = Date.now();
+    this.desk.gameEvent(ev.type, ev.lane, now);
     const L = this.live;
     const cfg = this.show.game;
     const entry: GameLogEntry = { at: now, event: ev, did: [] };

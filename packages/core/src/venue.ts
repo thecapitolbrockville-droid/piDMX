@@ -26,6 +26,21 @@ export const WALL_LIGHT_PROFILE: FixtureProfile = {
   notes: 'Curt\'s Obey 70 uses ch 1, 5, 6, 7, 8 on these, with flash on ch 7. Channels 2-6 and 8 are guesses: confirm with Channel test or the "What is this light?" wizard.',
 };
 
+/** The party light in the reception ceiling. Channel chart from the Open Fixture Library (chauvet-dj/kinta-x, 2 channel mode). */
+export const KINTA_PROFILE: FixtureProfile = {
+  id: 'venue-chauvet-kinta-x',
+  manufacturer: 'Chauvet DJ',
+  model: 'Kinta X (check the label: X or FX)',
+  source: 'custom',
+  channels: {
+    Mode: { name: 'Mode', type: 'program', default: 0, highlight: 60, ranges: [{ from: 0, to: 14, label: 'Off' }, { from: 15, to: 100, label: 'LEDs on' }, { from: 101, to: 255, label: 'Auto program' }] },
+    Rotation: { name: 'Rotation', type: 'goboRotation', default: 0, ranges: [{ from: 0, to: 85, label: 'Counter-clockwise, slow to fast' }, { from: 86, to: 170, label: 'Clockwise, slow to fast' }, { from: 171, to: 255, label: 'Bounce, slow to fast' }] },
+  },
+  modes: [{ name: '2ch', channels: ['Mode', 'Rotation'] }],
+  physical: { shape: 'other', beamAngle: 60 },
+  notes: 'Assumed Kinta X in 2-channel mode. If the label says something else, import that model and re-patch.',
+};
+
 const fx = (id: string, name: string, address: number, profileId = 'generic-rgb', mode = '4ch', notes?: string): PatchedFixture =>
   ({ id, name, profileId, mode, universe: 1, address, notes });
 
@@ -38,7 +53,7 @@ export function venueFixtures(): PatchedFixture[] {
     list.push(fx(`lane${n}-uv`, `Lane ${n} UV / White`, base + 16, 'generic-rgb', '4ch', 'Assumed 4ch Dimmer/R/G/B like the others. Confirm what each channel does.'));
   }
   list.push(fx('ceiling', 'Ceiling RGB', 289, 'generic-rgb', '4ch', '8 heads over reception share this address.'));
-  list.push(fx('party', 'Party light', 305, 'generic-16ch-effect', '16ch', 'Channel count unknown (16 assumed).'));
+  list.push(fx('party', 'Party light', 305, KINTA_PROFILE.id, '2ch', 'Chauvet Kinta, assumed Kinta X in 2-channel mode.'));
   list.push(fx('wall-desk', 'Wall desk', 340, WALL_LIGHT_PROFILE.id, '8ch', 'Group D on the Obey. Two lights each side of the TV share this address.'));
   list.push(fx('wall-lights', 'Wall lights', 353, WALL_LIGHT_PROFILE.id, '8ch', '10 lights on top of the brick wall share this address.'));
   return list;
@@ -63,7 +78,7 @@ function colorScene(reg: ProfileRegistry, fixtures: PatchedFixture[], ids: strin
 
 export function venueShow(): Show {
   const fixtures = venueFixtures();
-  const reg = new ProfileRegistry([WALL_LIGHT_PROFILE]);
+  const reg = new ProfileRegistry([WALL_LIGHT_PROFILE, KINTA_PROFILE]);
   const lanes = [1, 2, 3, 4, 5, 6, 7, 8];
   const ids = (suffix: string, which = lanes) => which.map(n => `lane${n}-${suffix}`);
   const groups: Group[] = [
@@ -94,13 +109,14 @@ export function venueShow(): Show {
       ...colorScene(reg, fixtures, ids('seat'), '#7a00ff', 0.7),
       ...colorScene(reg, fixtures, ids('uv'), '#5a00ff', 1),
       ...colorScene(reg, fixtures, ['wall-lights', 'wall-desk', 'ceiling'], '#ff00c8', 0.8),
+      { fixtureId: 'party', channel: 'Mode', value: 255 }, { fixtureId: 'party', channel: 'Rotation', value: 120 },
     ], '#ff00c8', { fadeIn: 0.5, fadeOut: 0.5 }),
     ...lanes.map(n => scene(`s-celebrate-${n}`, `Lane ${n} bullseye`, colorScene(reg, fixtures, [`lane${n}-lane`, `lane${n}-seat`], '#00ff40', 1), '#00ff40',
       { mode: 'flash', bank: undefined, fadeIn: 0, fadeOut: 0 })),
   ];
   return {
     format: 'pidmx-show', version: 1, name: 'Axe venue',
-    profiles: [WALL_LIGHT_PROFILE],
+    profiles: [WALL_LIGHT_PROFILE, KINTA_PROFILE],
     universes: [{ id: 1, name: 'Universe 1', outputs: [{ type: 'sim' }], enabled: true }],
     fixtures, groups, scenes,
     chases: [{ id: 'c-rainbow', name: 'Rainbow lanes', direction: 'forward', color: '#ffb347',

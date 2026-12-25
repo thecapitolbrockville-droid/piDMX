@@ -1386,7 +1386,7 @@ const MY_VENUE = {"format": "pidmx-stage", "version": 1, "storedUnits": "metres"
 function loadMyVenue(){
   const L = JSON.parse(JSON.stringify(MY_VENUE));
   const done = () => loadLayoutText(JSON.stringify(L));
-  fetch('venue-plan.jpg').then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); }))
+  return fetch('venue-plan.jpg').then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(b); }))
     .then(src => { L.blueprint.src = src; done(); }).catch(() => { L.blueprint = null; done(); });
 }
 
@@ -1498,7 +1498,7 @@ function boot(){
 
 /* ---------- piDMX app hooks (added by tools/port-stage-builder.mjs) ---------- */
 window.__pidmxStage = {
-  get S(){ return S; }, KINDS, look, placeFix, placeAll, dirty, toast, layoutJSON, loadLayoutText,
+  get S(){ return S; }, camera, orbit, KINDS, look, placeFix, placeAll, dirty, toast, layoutJSON, loadLayoutText,
   rebuildFixtures: () => { for (const f of S.fixtures) buildFix(f); dirty(); },
   loadMyVenue: typeof loadMyVenue === 'function' ? loadMyVenue : undefined,
   fixVisual: id => fixMap.get(id),

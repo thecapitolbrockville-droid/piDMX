@@ -43,6 +43,7 @@ function render() {
   mount(root, h('div', { class: 'play' },
     h('header', null,
       h('b', { style: 'color:var(--accent)' }, 'piDMX'), h('span', { class: 'muted grow' }, show.name),
+      h('a', { class: 'chip', href: './boards.html', style: 'text-decoration:none;color:inherit' }, 'Boards'),
       hasModes ? h('span', { id: 'modeChip', class: 'chip', onclick: () => { special = 'modes'; render(); } }, modeChipText(show)) : null,
       hasMusic ? h('span', { 'data-beatlight': '', title: 'Beat', style: 'width:12px;height:12px;border-radius:50%;background:var(--accent);opacity:.2' }) : null,
       h('span', { id: 'conn', class: 'dot ' + (client.connected ? 'ok' : 'bad'), title: client.connected ? 'Connected' : 'Offline' })),

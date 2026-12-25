@@ -214,6 +214,7 @@ function serveStatic(dir: string, pathname: string, req: http.IncomingMessage, r
   }
   if (pathname === '/') pathname = '/index.html';
   if (pathname === '/play') pathname = '/play.html';
+  if (pathname === '/boards') pathname = '/boards.html';
   if (pathname === '/3d' || pathname === '/stage') pathname = '/stage.html';
   const file = path.normalize(path.join(dir, decodeURIComponent(pathname)));
   if (!file.startsWith(path.normalize(dir))) { res.statusCode = 403; return res.end(); }

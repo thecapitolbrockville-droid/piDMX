@@ -2,6 +2,7 @@
 // Values are stored per fixture and per channel NAME, never raw address,
 // so re-patching a fixture keeps every scene working.
 
+import type { BoardLive, BoardsConfig } from './boards.js';
 import type { ActiveEffect, GameConfig } from './game.js';
 
 export type ChannelType =
@@ -293,6 +294,8 @@ export interface Show {
   modes: LightMode[];
   schedule: ScheduleSettings;
   music: MusicSettings;
+  /** Custom boards: layouts, recordable keys, lane looks. Unset = the starting boards for this patch. */
+  boards?: BoardsConfig;
 }
 
 /** Runtime state that is NOT the show itself: what is on right now. Saved so a reboot brings back the last look. */
@@ -418,6 +421,8 @@ export interface LiveState {
   mode?: ModeLive;
   /** Hold the current mode: the schedule does nothing until released. */
   scheduleHold: boolean;
+  /** Custom boards: lane sessions, party, faders. Unset until a board is used. */
+  board?: BoardLive;
 }
 
 export interface OutputStatus {
