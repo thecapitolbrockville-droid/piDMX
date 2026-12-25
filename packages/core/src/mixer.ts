@@ -7,6 +7,7 @@
 
 import { pulseFactor } from './beat.js';
 import { colorToChannelValues, isColor, rgbToHex } from './color.js';
+import { BoardRuntime, boardRig, defaultBoards, effectChannel } from './boards.js';
 import { effectLook } from './game.js';
 import { ProfileRegistry } from './profiles.js';
 import { diffusionChannel, diffusionToDmx } from './diffusion.js';
@@ -63,6 +64,9 @@ export class Mixer {
   readonly universes: number[];
   /** Raw per-universe test values (channel test page, wizard). index 0-511 -> value */
   rawOverrides = new Map<number, Map<number, number>>();
+  /** Custom boards: what they can control, and what they are doing. */
+  readonly rig: ReturnType<typeof boardRig>;
+  private board: BoardRuntime;
 
   constructor(readonly show: Show) {
     this.reg = new ProfileRegistry(show.profiles);
@@ -98,6 +102,8 @@ export class Mixer {
     const us = new Set<number>(show.universes.map(u => u.id));
     for (const l of this.layouts) us.add(l.universe);
     this.universes = [...us].sort((a, b) => a - b);
+    this.rig = boardRig(show, this.reg.all());
+    this.board = new BoardRuntime(this.rig, show.boards ?? defaultBoards(this.rig));
   }
 
   layout(id: string) { return this.byId.get(id); }
@@ -212,14 +218,15 @@ export class Mixer {
 
     // game effects: holds underneath, one-shot effects on top, newest wins
     const finishedFx: string[] = [];
-    const fxBy = new Map<string, { r: number; g: number; b: number; level: number }>();
+    const fxBy = new Map<string, { r: number; g: number; b: number; level: number; hold: boolean }>();
     const fxList = [...(live.effects ?? [])].sort((a, b) => (a.kind === 'hold' ? 0 : 1) - (b.kind === 'hold' ? 0 : 1) || a.seq - b.seq);
     for (const fx of fxList) {
       const look = effectLook(fx, now);
       if (look === 'done') { finishedFx.push(fx.id); continue; }
-      for (const id of fx.fixtureIds) fxBy.set(id, { ...look.color, level: look.level });
+      for (const id of fx.fixtureIds) fxBy.set(id, { ...look.color, level: look.level, hold: fx.kind === 'hold' });
     }
 
+    const board = live.board ? this.board.frame(live.board, now, live.music) : null;
     const highlight = new Set(live.highlight);
     // pulse on the beat (music sync)
     const ms = this.show.music;
@@ -248,6 +255,11 @@ export class Mixer {
       const soloOut = !this.inSolo(live, L);
       const fx = fxBy.get(id);
       const fxVals = fx ? colorToChannelValues(rgbToHex(fx), L.channels.map(c => ({ name: c.name, type: c.def.type }))) : null;
+      const bd = board?.get(id);
+      const types = bd ? L.channels.map(c => ({ name: c.name, type: c.def.type })) : [];
+      const bdVals = bd ? colorToChannelValues(rgbToHex(bd), types) : null;
+      const hitVals = bd?.hit ? colorToChannelValues(rgbToHex(bd.hit), types) : null;
+      const isDim = (t: ChannelType) => t === 'intensity' || (!L.hasDimmer && isColor(t));
       for (const c of L.channels) {
         const t = c.def.type;
         let v = c.def.default ?? 0;
@@ -264,13 +276,36 @@ export class Mixer {
             else if (!L.hasDimmer && isColor(t)) v = v * ovInt;   // virtual dimmer
           }
           if (conVals && c.name in conVals) v = t === 'intensity' ? Math.max(v, conVals[c.name]) : conVals[c.name];
-          if (fx && fxVals) {
+          // a held game colour ("lane booked") sits under the board; one-shot flashes sit on top of it
+          const applyFx = () => {
+            if (!fx || !fxVals) return;
             if (t === 'intensity') v = 255 * fx.level;
             else if (isColor(t)) v = (fxVals[c.name] ?? 0) * (L.hasDimmer ? 1 : fx.level);
             else if (t === 'strobe' || t === 'program' || t === 'sound' || t === 'colorMacro') v = c.def.default ?? 0;
+          };
+          if (fx?.hold) applyFx();
+          if (bd && bdVals) {
+            if (bd.effect) v = effectChannel(c.def, bd.effect) ?? v;
+            else if (t === 'intensity') v = v + (bd.level * 255 - v) * bd.w;
+            else if (isColor(t)) v = v + ((bdVals[c.name] ?? 0) * (L.hasDimmer ? 1 : bd.level) - v) * bd.w;
+            else if (t === 'strobe' || t === 'program' || t === 'sound' || t === 'colorMacro') v = v + ((c.def.default ?? 0) - v) * bd.w;
+            if (isDim(t)) v *= bd.gain;
+          }
+          if (!fx?.hold) applyFx();
+          if (bd?.hit && bd.effect) v = c.def.default ?? 0;
+          else if (bd?.hit && hitVals) {
+            if (t === 'intensity') v = bd.hit.level * 255;
+            else if (isColor(t)) v = (hitVals[c.name] ?? 0) * (L.hasDimmer ? 1 : bd.hit.level);
           }
           if (t === 'intensity' || (!L.hasDimmer && isColor(t))) v *= factor;
           if (soloOut && (t === 'intensity' || (!L.hasDimmer && isColor(t)))) v = 0;
+          // target guard: a lane in play stays bright enough to throw at, and never strobes
+          if (bd?.guard) {
+            const wash = fx && !fx.hold ? 0.2 : 0.5;   // let a bullseye flash keep its colour
+            if (t === 'intensity') v = Math.max(v, bd.guard * 255);
+            else if (t === 'red' || t === 'green' || t === 'blue') v = Math.max(v, 255 * wash * (L.hasDimmer ? 1 : bd.guard));
+            else if (t === 'strobe') v = c.def.default ?? 0;
+          }
           if (prog && c.name in prog) v = prog[c.name];
           if (highlight.has(id) || live.flashAll) {
             if (t === 'intensity' || t === 'red' || t === 'green' || t === 'blue' || t === 'white') v = c.def.highlight ?? 255;

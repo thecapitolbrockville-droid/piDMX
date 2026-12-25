@@ -24,6 +24,8 @@ page = page.replace(/<script src="https:\/\/cdn\.jsdelivr\.net\/npm\/three[^"]*"
 
 // fixture 3D models: let the app pick a model per fixture (packages/web/src/stage/models.ts)
 const PATCHES = [
+  // lets live.ts know when the sample venue has finished loading
+  ["  fetch('venue-plan.jpg').then(", "  return fetch('venue-plan.jpg').then("],
   ['const B = BODY[KINDS[f.kind].body || f.kind] || BODY.par;',
    'const B = (window.__pidmxModelFor && window.__pidmxModelFor(f)) || BODY[KINDS[f.kind].body || f.kind] || BODY.par;'],
   ["let yoke = null; if (f.kind==='spot'){ yoke = new THREE.Mesh(yokeGeo, M.body); mount.add(yoke); }",
@@ -80,7 +82,7 @@ if (bootAt < 0) throw new Error('Could not find boot()');
 const hooks = `
 /* ---------- piDMX app hooks (added by tools/port-stage-builder.mjs) ---------- */
 window.__pidmxStage = {
-  get S(){ return S; }, KINDS, look, placeFix, placeAll, dirty, toast, layoutJSON, loadLayoutText,
+  get S(){ return S; }, camera, orbit, KINDS, look, placeFix, placeAll, dirty, toast, layoutJSON, loadLayoutText,
   rebuildFixtures: () => { for (const f of S.fixtures) buildFix(f); dirty(); },
   loadMyVenue: typeof loadMyVenue === 'function' ? loadMyVenue : undefined,
   fixVisual: id => fixMap.get(id),

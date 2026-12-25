@@ -65,6 +65,7 @@ function topbar() {
     planning() ? h('span', { class: 'tag plan' }, 'PLANNING: no lights connected') : null,
     h('span', { class: 'row muted' }, h('span', { class: 'dot ' + (client.connected ? 'ok' : 'bad') }), client.connected ? 'Engine connected' : 'Reconnecting... (lights keep their last look)'),
     updateAvailable() ? h('button', { class: 'primary', title: 'A newer piDMX is available', onclick: () => { location.hash = 'updates'; } }, `Update ${updateAvailable()}`) : null,
+    h('a', { href: './boards.html', target: 'pidmxboards' }, h('button', { class: 'primary' }, 'Boards')),
     h('a', { href: './stage.html', target: 'pidmx3d' }, h('button', null, 'Open 3D view')),
     h('a', { href: './play.html', target: 'pidmxplay' }, h('button', null, 'Phone view')),
     h('button', { id: 'topBo', class: live?.blackout ? 'stop' : '', onclick: () => client.fire({ op: 'blackout', on: !client.live?.blackout }) }, 'Blackout'));

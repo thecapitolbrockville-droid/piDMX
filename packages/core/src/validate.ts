@@ -4,6 +4,7 @@ import { defaultMusic, defaultSchedule, emptyShow } from './venue.js';
 import { parseTime, validTimeZone } from './schedule.js';
 import { clampDiffusion } from './diffusion.js';
 import { defaultGameConfig, normalizeGame } from './game.js';
+import { normalizeBoards } from './boards.js';
 import type { Show } from './types.js';
 
 const arr = <T>(v: unknown, fallback: T[] = []): T[] => (Array.isArray(v) ? (v as T[]) : fallback);
@@ -49,6 +50,7 @@ export function normalizeShow(input: unknown): Show {
     })),
     schedule: normalizeSchedule((o as any).schedule),
     music: normalizeMusic((o as any).music),
+    boards: normalizeBoards((o as any).boards),
   };
   show.settings.fps = Math.max(10, Math.min(44, Number(show.settings.fps) || 40));
   if (!show.universes.length) show.universes = base.universes;

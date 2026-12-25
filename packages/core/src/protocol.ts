@@ -5,11 +5,12 @@
 import type { LiveGroupOverride, LiveState, MusicSource, OutputStatus, Show } from './types.js';
 import type { WizardAnswer, WizardState } from './wizard.js';
 import type { GameEvent } from './game.js';
+import type { BoardCommand } from './boards.js';
 
 /** 'game' = a scoring or booking system: it may only send game events. */
 export type ClientRole = 'setup' | 'play' | 'viz' | 'game';
 
-export type ShowKey = 'name' | 'profiles' | 'universes' | 'fixtures' | 'groups' | 'scenes' | 'chases' | 'cueLists' | 'phone' | 'stage' | 'game' | 'settings' | 'modes' | 'schedule' | 'music';
+export type ShowKey = 'name' | 'profiles' | 'universes' | 'fixtures' | 'groups' | 'scenes' | 'chases' | 'cueLists' | 'phone' | 'stage' | 'game' | 'settings' | 'modes' | 'schedule' | 'music' | 'boards';
 
 export type Command =
   | { op: 'scene.toggle'; id: string }
@@ -46,6 +47,8 @@ export type Command =
   /** a browser listening with its microphone sends what it hears: hits as "ms ago", its tempo and level */
   | { op: 'music.feed'; onsetsAgo?: number[]; bpm?: number; confidence?: number; level?: number; silent?: boolean }
   // modes and schedule (phone can switch modes and hold / resume the schedule)
+  // custom boards (phones may use all of these except board.record)
+  | BoardCommand
   | { op: 'mode.apply'; id: string }
   | { op: 'schedule.hold'; on: boolean }
   | { op: 'schedule.resume' }
@@ -156,7 +159,7 @@ export interface GameLogEntry {
 }
 
 export const SETUP_ONLY: ReadonlySet<Command['op']> = new Set([
-  'programmer.set', 'programmer.clear', 'programmer.record', 'console.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset', 'show.check', 'show.import', 'plan.set',
+  'programmer.set', 'programmer.clear', 'programmer.record', 'console.record', 'board.record', 'highlight', 'raw.set', 'raw.clear', 'show.set', 'show.replace', 'show.reset', 'show.check', 'show.import', 'plan.set',
   'output.restart', 'update.check', 'update.download', 'update.install', 'update.cancel', 'update.rollback', 'update.settings', 'wizard.start', 'wizard.save', 'wizard.cancel', 'wizard.footprint', 'wizard.renameMarker', 'ofl.fetch', 'library.search', 'game.event', 'music.devices',
 ]);
 /** The phone may answer the wizard (spec 4.4, "answer from phone") but nothing else in setup. */
